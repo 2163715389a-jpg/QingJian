@@ -1,0 +1,63 @@
+name: 发布轻剪 1.0
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-1.0.yml'
+      - 'QingJian-1.0.tar.xz.b64*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: publish-qingjian-1-0
+
+jobs:
+  publish:
+    if: github.repository == '2163715389a-jpg/QingJian' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验工程包并导入源码
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(QingJian-1.0.tar.xz.b64*)
+          if (( ${#archives[@]} > 0 )); then
+            artifact="$RUNNER_TEMP/QingJian-1.0.tar.xz"
+            cat "${archives[@]}" | tr -d '\r\n' | base64 --decode > "$artifact"
+            echo "bf4d5338857b66e9ae91fe78a5989280a1889331a6b32fea89951961ef6e703d  $artifact" | sha256sum -c -
+            tar -xJf "$artifact"
+            chmod +x gradlew build-local.sh
+            git add .gitattributes .gitignore README.md app build-local.sh build.gradle docs downloads gradle gradlew gradlew.bat settings.gradle
+            git rm --cached -- "${archives[@]}"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "发布轻剪 1.0 的 Android 工程、使用说明和签名安装包"
+            git push origin HEAD:main
+          fi
+          cd downloads
+          sha256sum -c SHA256SUMS
+          echo "9fbef7bc0397614e9e965099fad9f91a7e45b720fe055bfa21dfe3e736a175ef  QingJian-1.0.apk" | sha256sum -c -
+      - name: 发布已签名的 APK 与校验值
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            echo "v1.0.0 已存在，保留原发行版。"
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          适用于 Android 10 及以上系统。下载下方的 **QingJian-1.0.apk**，在手机上打开即可安装。
+
+          - 多区域马赛克和不透明黑块，视频支持指定时段和手动关键帧移动。
+          - 文字和图片水印，可调整大小、位置、角度、透明度及平铺方式。
+          - 图片可裁剪、旋转，视频可截取片段、裁剪画面或关闭原声。
+          - 完全本地处理，导出保留原件。视频最高 1080p / 30 帧。
+
+          分享前请逐段检查敏感信息是否遮挡完整。尚未完成手机真机验证。
+          NOTES
+          gh release create v1.0.0 downloads/QingJian-1.0.apk downloads/SHA256SUMS --target "$(git rev-parse HEAD)" --title "轻剪 1.0 · Android" --notes-file "$RUNNER_TEMP/notes.md"
