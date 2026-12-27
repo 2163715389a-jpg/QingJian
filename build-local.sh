@@ -14,7 +14,7 @@ trap 'rm -rf "$O"' EXIT
 mkdir -p "$O"/{classes,gen,dex}
 "$BT/aapt2" compile --dir "$SRC/res" -o "$O/res.zip"
 sed 's/<manifest /<manifest package="cn.qingjian.studio" /' "$SRC/AndroidManifest.xml" > "$O/AndroidManifest.xml"
-"$BT/aapt2" link -I "$PLATFORM" --manifest "$O/AndroidManifest.xml" --java "$O/gen" -o "$O/unpacked.apk" -A "$SRC/assets" --min-sdk-version 29 --target-sdk-version 35 --rename-manifest-package cn.qingjian.studio.cornerfix --version-code 6 --version-name 1.3.1 "$O/res.zip"
+"$BT/aapt2" link -I "$PLATFORM" --manifest "$O/AndroidManifest.xml" --java "$O/gen" -o "$O/unpacked.apk" -A "$SRC/assets" --min-sdk-version 29 --target-sdk-version 35 --rename-manifest-package cn.qingjian.studio.cornerfix --version-code 7 --version-name 1.3.2 "$O/res.zip"
 find "$SRC/java" "$O/gen" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 -g:source,lines -source 8 -target 8 -bootclasspath "$PLATFORM:$BT/core-lambda-stubs.jar" -d "$O/classes"
 jar cf "$O/compiled.jar" -C "$O/classes" .
 "$BT/d8" --release --lib "$PLATFORM" --min-api 29 --output "$O/dex" "$O/compiled.jar"
