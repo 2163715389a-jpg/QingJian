@@ -1,6 +1,10 @@
-# 轻剪 1.3 · QingJian
+# 轻剪 · QingJian
 
-**[下载轻剪 1.3 安卓安装包](https://github.com/2163715389a-jpg/QingJian/raw/refs/heads/main/downloads/QingJian-1.3.apk)**　·　[安卓工程](https://github.com/2163715389a-jpg/QingJian/raw/refs/heads/main/downloads/QingJian-1.3-source.zip)　·　[SHA-256 校验](downloads/SHA256SUMS)　·　[历史版本](https://github.com/2163715389a-jpg/QingJian/releases)
+**[下载轻剪 1.3.1 角标修复版](https://github.com/2163715389a-jpg/QingJian/raw/refs/heads/main/downloads/QingJian-1.3.1.apk)**　·　[1.3.1 安卓工程](https://github.com/2163715389a-jpg/QingJian/raw/refs/heads/main/downloads/QingJian-1.3.1-source.zip)　·　[校验值](downloads/SHA256SUMS)
+
+1.3.1 为独立测试版，修复了照片右下角只去掉昵称、留下白色图标和账号前缀的问题。安装后请打开「轻剪 1.3.1 修复版」。它可以和 1.3 共存，无需卸载旧版，原应用的历史记录不会迁移。
+
+[下载 1.3 正式版](https://github.com/2163715389a-jpg/QingJian/releases/download/v1.3.0/QingJian-1.3.apk)　·　[1.3 正式版源码](https://github.com/2163715389a-jpg/QingJian/tree/v1.3.0)　·　[全部版本](https://github.com/2163715389a-jpg/QingJian/releases)
 
 **首页点「一键去水印」，选图片或视频，完成后自动保存到相册。** 原件保留。
 
@@ -9,7 +13,7 @@
 | ![半透明斜字交错平铺的海岸列车图](docs/tiles-before-1.3.png) | ![自动去除平铺水印后的海岸列车图](docs/tiles-after-1.3.png) |
 | ![带 20 处斜字的帆船测试图](docs/sail-before-1.3.png) | ![自动去印后的帆船测试图](docs/sail-after-1.3.png) |
 
-上面是两张测试图在 Android 11 模拟环境中的输出。每张图叠加了 20 处不透明度为 35% 的斜字。程序只读带字图片，无字图只在导出后用于比对。实拍素材的效果取决于背景和水印，尚未在手机真机上验证。
+上面是 1.3 正式版的两张测试图在 Android 11 模拟环境中的输出。每张图叠加了 20 处不透明度为 35% 的斜字。程序只读带字图片，无字图只在导出后用于比对。实拍素材的效果取决于背景和水印，尚未在手机真机上验证。
 
 轻剪在手机上离线处理图片和视频，支持 Android 10 及以上。无需登录，不申请联网权限。
 
@@ -19,7 +23,13 @@
 
 如果相册打不开或选好后自动返回，长按同一个按钮，从系统文件中选择。点「试试去水印」可以用自带的样图体验。图片处理完成后，按住结果图看原图，松开看修复效果。视频可以直接播放。处理过程中可以取消。如果没有找到明确目标，轻剪会给出提示，避免另存一份相同的文件。
 
-## 1.3 更新
+## 1.3.1 修复内容
+
+照片底部的白色圆角标志和账号行现在可以组合识别。即使前缀与昵称被深浅背景分隔，也会沿着同一条文字基线搜索完整账号，再分别修补图标和文字。两块之间的背景会保留。单独识别到这组角标也可正常导出。视频仍使用原有处理流程。
+
+这项修复面向底部带白色标志和浅色账号行的图片。标志被裁切、背景过亮、严重压缩或图文间距很大时仍可能漏检。完全遮住的部位通过相邻画面推算，附近细线可能不连续。请优先选择未经上次处理的原件。
+
+## 1.3 功能
 
 - **半透明字样**　检查同一行字的笔画边缘，估计白色、黑色或灰色文字的透明度。照片中能估计出底色时反推背景，降低字间纹理损失。
 - **满屏平铺**　识别规则重复的字形，包括斜字、交错排列和部分旋转网格。用多个位置推算共同的笔画形状，在照片上只修复相关像素。视频中检查标记是否仍在，避免在无标片段继续修复。
@@ -34,7 +44,7 @@
 
 ## 安装
 
-使用同一签名的轻剪 1.1、1.1.1 和 1.2 可以直接安装 1.3 更新。包名为 `cn.qingjian.studio.plus`，1.3 版本码为 5。1.0 使用不同包名，可以与 1.3 并存，1.0 的应用内历史记录不迁移。
+此测试版的包名为 `cn.qingjian.studio.cornerfix`，版本码为 6。它与 1.3 使用独立签名和包名，可并存安装，原应用和历史记录不会被替换。打开桌面上的「轻剪 1.3.1 修复版」使用。项目没有包含发布私钥，也没有包含用户的测试照片。
 
 ## 手动去印
 
@@ -106,6 +116,7 @@ adb shell am instrument -w cn.qingjian.studio.verify/cn.qingjian.studio.Probe
 ## 代码位置
 
 - AutoClean 负责自动分析和抽帧，WatermarkDetector 根据局部对比度、字形分组和角标特征评估候选区域。AutoTracks 负责时序匹配和运动估计，StrokeRepair 和 AlphaRepair 负责笔画识别和透明度估计。
+- CornerStamp 将白色角标与下方账号行组合定位。BadgeRepair 通过对齐上下边缘修复两块区域。
 - InkGrid 通过二维自相关估计重复间距，PeriodicInk 从多个位置推算字形和透明度，在照片上按条带恢复背景，并为视频修复提供纹理和生效时段。
 - MainActivity 负责导入、后台导出、截帧、相册写入和取消。Home 与 Ui 负责首页、历史记录和界面组件。
 - Board、Editor、PositionBar 和 Timeline 负责选框、橙色取样区、时间定位、撤销及预览。Edit 负责状态与关键帧插值。
