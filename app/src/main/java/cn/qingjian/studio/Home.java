@@ -24,7 +24,7 @@ final class Home extends ScrollView {
         add(top,action(a,R.drawable.i_help,"使用说明",v->help()),40,44);
         spacer(page,10);
         FrameLayout demo=new FrameLayout(a) {
-            @Override protected void onMeasure(int w,int h){super.onMeasure(w,MeasureSpec.makeMeasureSpec(Math.min(dp(this,265),Math.round(MeasureSpec.getSize(w)*.593f)),MeasureSpec.EXACTLY));}
+            @Override protected void onMeasure(int w,int h){super.onMeasure(w,MeasureSpec.makeMeasureSpec(Math.min(dp(this,220),Math.round(MeasureSpec.getSize(w)*.49f)),MeasureSpec.EXACTLY));}
         };
         add(page,demo,MATCH,WRAP);click(demo,0xffcfe4e5,23,v->a.sample());demo.setClipToOutline(true);demo.setContentDescription("用海岸列车样图体验编辑");
         demo.setOutlineProvider(new ViewOutlineProvider(){public void getOutline(View v,Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(v,23));}});
@@ -39,24 +39,38 @@ final class Home extends ScrollView {
         add(badge,icon(a,R.drawable.i_open,WHITE,15,null),15,16);
         FrameLayout.LayoutParams badgePos=new FrameLayout.LayoutParams(WRAP,dp(a,31),Gravity.BOTTOM|Gravity.LEFT);
         badgePos.setMargins(dp(a,13),0,0,dp(a,13));demo.addView(badge,badgePos);
-        spacer(page,14);
-        LinearLayout entries=add(page,row(a),MATCH,74);
-        entry(entries,true,"图片编辑",R.drawable.i_photo,PRIMARY);
+        spacer(page,12);
+        LinearLayout clean=add(page,row(a),MATCH,82);
+        pad(clean,16,0,14,0);
+        click(clean,PRIMARY,20,v->a.pick("*/*",MainActivity.AUTO));
+        clean.setOnLongClickListener(v->a.pickFiles("*/*",MainActivity.AUTO));
+        clean.setContentDescription("一键去水印，选择图片或视频后自动修复并保存");
+        add(clean,icon(a,R.drawable.i_magic,0xffc1ffe0,32,null),34,38);
+        spacer(clean,12);
+        LinearLayout title=add(clean,col(a),0,WRAP,1);
+        add(title,line(a,"一键去水印",20,WHITE,true),MATCH,29);
+        TextView tip=add(title,line(a,"选图片或视频，自动修复并保存",12,0xffd6fcf1,false),MATCH,22);
+        tip.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        spacer(clean,6);
+        add(clean,icon(a,R.drawable.i_open,WHITE,22,null),24,28);
+        spacer(page,11);
+        LinearLayout entries=add(page,row(a),MATCH,60);
+        entry(entries,true,"图片编辑",R.drawable.i_photo,MINT);
         spacer(entries,12);entry(entries,false,"视频剪辑",R.drawable.i_film,INK);
-        spacer(page,26);
+        spacer(page,20);
         LinearLayout quickTitle=add(page,row(a),MATCH,34);
         add(quickTitle,txt(a,"常用工具",18,INK,true),0,30,1);
         TextView demoBtn=add(quickTitle,line(a,"试试去水印",13,PRIMARY,true),WRAP,34);
         pad(demoBtn,13,0,13,0);click(demoBtn,MINT,17,v->a.repairSample());
         spacer(page,10);
-        LinearLayout quick=add(page,row(a),MATCH,94);
+        LinearLayout quick=add(page,row(a),MATCH,88);
         quick.setBackground(bg(quick,WHITE,20));pad(quick,4,0,4,0);
-        tool(quick,"去水印",R.drawable.i_clean,0xffbc502b,0xffffece1,Editor.CLEAN);
+        tool(quick,"手动去印",R.drawable.i_clean,0xffbc502b,0xffffece1,Editor.CLEAN);
         tool(quick,"打码",R.drawable.i_mosaic,0xff047d70,0xffe0f7ef,Editor.MASK);
         tool(quick,"加水印",R.drawable.i_stamp,0xff3168b4,0xffe5f1ff,Editor.MARK);
         tool(quick,"裁剪",R.drawable.i_crop,0xffb97022,0xfffff1d7,Editor.CROP);
         tool(quick,"截视频",R.drawable.i_cut,0xff7756b5,0xfff1e9ff,Editor.TRIM);
-        spacer(page,24);
+        spacer(page,16);
         LinearLayout recent=add(page,row(a),MATCH,36);
         add(recent,txt(a,"最近导出",18,INK,true),0,WRAP,1);
         String history=a.prefs().getString("items","");
@@ -102,14 +116,16 @@ final class Home extends ScrollView {
     void entry(LinearLayout r,boolean image,String name,int icon,int color){
         LinearLayout v=add(r,row(a),0,MATCH,1);
         click(v,color,18,x->a.pick(image?"image/*":"video/*",image?Editor.MASK:Editor.TRIM));
+        v.setOnLongClickListener(x->a.pickFiles(image?"image/*":"video/*",image?Editor.MASK:Editor.TRIM));
         v.setGravity(Gravity.CENTER);
-        add(v,icon(a,icon,image?0xffb9ffda:0xffaeebf6,25,null),26,32);
-        spacer(v,9); TextView t=add(v,line(a,name,17,WHITE,true),WRAP,WRAP);
+        add(v,icon(a,icon,image?PRIMARY:0xffaeebf6,25,null),26,32);
+        spacer(v,9); TextView t=add(v,line(a,name,17,image?PRIMARY:WHITE,true),WRAP,WRAP);
         t.setAutoSizeTextTypeUniformWithConfiguration(12,17,1,android.util.TypedValue.COMPLEX_UNIT_SP);
     }
     void tool(LinearLayout r,String label,int res,int tint,int pastel,int mode){
         LinearLayout box=add(r,col(a),0,MATCH,1);box.setGravity(Gravity.CENTER);
         click(box,0,15,v->a.pick(mode==Editor.TRIM?"video/*":"*/*",mode));
+        box.setOnLongClickListener(v->a.pickFiles(mode==Editor.TRIM?"video/*":"*/*",mode));
         ImageView i=add(box,icon(a,res,tint,24,null),44,44);i.setBackground(bg(i,pastel,14));
         spacer(box,6);TextView name=add(box,line(a,label,13,INK,false),MATCH,21);
         name.setGravity(Gravity.CENTER);
@@ -117,7 +133,7 @@ final class Home extends ScrollView {
     }
     void help(){
         new AlertDialog.Builder(a).setTitle("轻剪  ·  使用说明")
-        .setMessage("导入\n选择一张图片或一段视频，也能从相册分享给轻剪。点「试试去水印」即可练习。\n\n去水印\n选图片或视频后，双指放大，拖框圈住水印和阴影。平整背景用「自然填充」，有纹理时用「仿制取样」，把橙色虚线框移到干净区域，避开隐私信息。按住对比查看修复前的画面。边角标志也可直接裁掉。\n\n移动水印\n先框选，再点「移动去印」记录起点。拖动进度条或点时间数字精确定位，再调整选框。菱形标出关键帧，选框在两个位置之间匀速移动。跳变位置请分时段添加多个框。\n\n请仅处理有权修改的素材。填充只估算遮挡内容，无法还原全部细节。\n\n打码\n在画面上拖出矩形，可添加多处。点选后能拖动位置或拉动四角。视频可为每个框设置时段。「移动打码」先记录起点，再拖动进度条并调整框的位置，两个位置之间会自动补间。可点顶部的眼睛预览。遮挡敏感信息建议选「黑块」，导出后逐段检查。\n\n水印\n可输入文字或选择图片。单个水印可在画面上拖动，点「平铺」可铺满画面。\n\n剪辑\n拖动裁剪框边角改变范围。视频时间轴两端控制保留区间，中间用于定位。可关闭原声，点「保存当前帧」可单独导出一张带编辑效果的 PNG。\n\n导出\n在前台完成导出。图片保存到 Pictures/轻剪，视频保存到 Movies/轻剪。退出编辑不会保存草稿。\n\n轻剪 1.1  ·  本地离线版")
+        .setMessage("一键去水印\n点首页「一键去水印」，选择一张图片或一段视频，软件会在手机上自动识别并另存到相册，不需要画框、设置关键帧或点导出。「试试去水印」会用内置样图演示。相册打不开或选完后自动返回时，长按「一键去水印」或其他编辑入口可从系统文件中选择。\n\n识别范围\n优先寻找文字水印和边角标志，跟踪视频中重复出现的目标。过淡、满屏、频繁跳动或融入背景的水印可能漏检，正常文字也可能被误认为水印。未找到可信目标时不会写入副本。请保留原件并检查处理结果。\n\n手动去印\n选图片或视频后，双指放大，拖框圈住水印和阴影。平整背景用「自然填充」，有纹理时用「仿制取样」，把橙色虚线框移到干净区域，避开隐私信息。按住对比查看修复前的画面。边角标志也可直接裁掉。\n\n移动水印\n先框选，再点「移动去印」记录起点。拖动进度条或点时间数字精确定位，再调整选框。菱形标出关键帧，选框在两个位置之间匀速移动。跳变位置请分时段添加多个框。\n\n请仅处理有权修改的素材。填充只估算遮挡内容，无法还原全部细节。\n\n打码\n在画面上拖出矩形，可添加多处。点选后能拖动位置或拉动四角。视频可为每个框设置时段。「移动打码」先记录起点，再拖动进度条并调整框的位置，两个位置之间会自动补间。可点顶部的眼睛预览。遮挡敏感信息建议选「黑块」，导出后逐段检查。\n\n水印\n可输入文字或选择图片。单个水印可在画面上拖动，点「平铺」可铺满画面。\n\n剪辑\n拖动裁剪框边角改变范围。视频时间轴两端控制保留区间，中间用于定位。可关闭原声，点「保存当前帧」可单独导出一张带编辑效果的 PNG。\n\n导出\n在前台完成导出。图片保存到 Pictures/轻剪，视频保存到 Movies/轻剪。退出编辑不会保存草稿。\n\n轻剪 1.2  ·  本地离线版")
         .setPositiveButton("知道了",null).show();
     }
 }

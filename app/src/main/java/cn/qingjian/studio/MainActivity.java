@@ -22,6 +22,7 @@ public class MainActivity extends Activity {
     private int pendingMode;
     private boolean loading;
     private static final int MEDIA=11,LOGO=12;
+    static final int AUTO=10;
     private volatile boolean cancelJob;
     private boolean saving;
 
@@ -40,8 +41,7 @@ public class MainActivity extends Activity {
         if(state==null) {
             Intent intent=getIntent();
             if(Intent.ACTION_SEND.equals(intent.getAction())){
-                Uri item=null;
-                try{Object o=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(o instanceof Uri)item=(Uri)o;}catch(Exception ignored){}
+                Uri item=materialUri(intent);
                 if(item!=null&&"content".equals(item.getScheme())){
                     boolean video=intent.getType()!=null&&intent.getType().startsWith("video/");
                     load(item,video,video?Editor.TRIM:Editor.MASK);
@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
         loading=true;waitDialog("正在准备练习图");
         io.execute(()->{
             File sample=new File(getCacheDir(),"coast_practice.png");
+            File stage=null;
             try{
                 if(!sample.isFile()||sample.length()<1000){
                     BitmapFactory.Options opts=new BitmapFactory.Options();opts.inMutable=true;
@@ -97,7 +98,8 @@ public class MainActivity extends Activity {
                     try(InputStream in=getAssets().open("coast.png")){
                         bmp=BitmapFactory.decodeStream(in,null,opts);
                     }
-                    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(sample))){
+                    stage=File.createTempFile("practice_",".png",getCacheDir());
+                    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(stage))){
                         // Burn real pixels into a local copy. The editor only sees this flattened PNG.
                         Canvas c=new Canvas(bmp);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
                         p.setTextSize(bmp.getWidth()*.036f);p.setFakeBoldText(true);
@@ -105,21 +107,48 @@ public class MainActivity extends Activity {
                         c.drawText("轻剪 · 样图",bmp.getWidth()*.045f,bmp.getHeight()*.153f,p);
                         if(!bmp.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException();
                     }finally{bmp.recycle();}
+                    if(!stage.renameTo(sample))throw new IOException();
                 }
-                ui(()->{loading=false;hideBusy();load(Uri.fromFile(sample),false,Editor.CLEAN);});
+                ui(()->{loading=false;hideBusy();automatic(Uri.fromFile(sample),false,"image/png");});
             }catch(Exception|OutOfMemoryError ex){
-                sample.delete();ui(()->{loading=false;hideBusy();toast(this,"练习图打开失败，请从相册选择素材");});
+                if(stage!=null)stage.delete();ui(()->{loading=false;hideBusy();toast(this,"练习图打开失败，请从相册选择素材");});
             }
         });
     }
+    // Gallery apps vary in how they return a single selection. Never import
+    // file:// from another app, even when delivered via a nested ClipData.
+    private static Uri materialUri(Intent data){
+        if(data==null)return null;
+        try{
+            Uri direct=data.getData();
+            if(direct!=null && "content".equals(direct.getScheme()))return direct;
+            ClipData clip=data.getClipData();
+            if(clip!=null)for(int i=0;i<clip.getItemCount();i++){
+                Uri item=clip.getItemAt(i).getUri();
+                if(item!=null && "content".equals(item.getScheme()))return item;
+            }
+            Object value=data.getParcelableExtra(Intent.EXTRA_STREAM);
+            if(value instanceof Uri && "content".equals(((Uri)value).getScheme()))return (Uri)value;
+        }catch(RuntimeException ignored){}
+        return null;
+    }
     void pick(String type,int mode){pendingMode=mode;choose(type,MEDIA);}
+    boolean pickFiles(String type,int mode){
+        pendingMode=mode;
+        documents(type,MEDIA);
+        return true;
+    }
     void logo(){if(editor!=null)editor.pause();choose("image/*",LOGO);}
     private void choose(String type,int code){
         if(Build.VERSION.SDK_INT>=33){
             Intent p=new Intent(MediaStore.ACTION_PICK_IMAGES);
+            p.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             if(!type.equals("*/*"))p.setType(type);
             try{startActivityForResult(p,code);return;}catch(Exception ignored){}
         }
+        documents(type,code);
+    }
+    private void documents(String type,int code){
         Intent p=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(type).addCategory(Intent.CATEGORY_OPENABLE);
         p.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if(type.equals("*/*"))p.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/*","video/*"});
@@ -130,9 +159,12 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
-        if(result!=RESULT_OK||data==null||data.getData()==null)return;
-        Uri u=data.getData();
-        if(!"content".equals(u.getScheme())){toast(this,"请从系统相册选取素材");return;}
+        if(result!=RESULT_OK||(code!=MEDIA && code!=LOGO))return;
+        Uri u=materialUri(data);
+        if(u==null){
+            toast(this,code==MEDIA?"没有收到可用的素材，请长按原来的按钮从系统文件选择":"没有收到图片，请重新选择");
+            return;
+        }
         if(code==LOGO){
             if(editor==null){toast(this,"编辑会话已关闭，请重新导入素材");return;}
             final Editor target=editor;
@@ -144,8 +176,11 @@ public class MainActivity extends Activity {
         }else if(code==MEDIA){
             String type=null;
             try{type=getContentResolver().getType(u);}catch(Exception ignored){}
+            if((type==null||!type.contains("/")||type.startsWith("application/")||type.startsWith("*")) && data.getType()!=null)
+                type=data.getType();
             boolean v=pendingMode==Editor.TRIM||(type!=null&&type.startsWith("video/"));
-            load(u,v,pendingMode);
+            if(pendingMode==AUTO)automatic(u,v,type);
+            else load(u,v,pendingMode);
         }
     }
     static int meta(MediaMetadataRetriever r,int key){
@@ -260,10 +295,7 @@ public class MainActivity extends Activity {
                 if(cancelJob)throw new CancellationException();
                 String filename="QJ_"+new java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+ext;
                 Uri saved=publish(f,filename,video,png);
-                String items=saved+"|"+(video?"v":"i")+"\n"+prefs().getString("items","");
-                String[] all=items.split("\n");StringBuilder list=new StringBuilder();
-                for(int j=0;j<Math.min(12,all.length);j++)list.append(all[j]).append('\n');
-                prefs().edit().putString("items",list.toString()).apply();
+                remember(saved,video);
                 ui(()->{
                     done(ed);
                     if(frame){
@@ -285,9 +317,16 @@ public class MainActivity extends Activity {
             }finally{if(f!=null)f.delete();}
         });
     }
+    private void remember(Uri saved,boolean video){
+        String items=saved+"|"+(video?"v":"i")+"\n"+prefs().getString("items","");
+        String[] all=items.split("\n");
+        StringBuilder list=new StringBuilder();
+        for(int j=0;j<Math.min(12,all.length);j++)list.append(all[j]).append('\n');
+        prefs().edit().putString("items",list.toString()).apply();
+    }
     private void done(Editor ed){
         saving=false;hideBusy();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(editor==ed&&ed.video)ed.resumePlayer();
+        if(ed!=null&&editor==ed&&ed.video)ed.resumePlayer();
     }
     private Uri publish(File f,String name,boolean video,boolean png)throws IOException{
         if(f.length()==0)throw new IOException("导出的文件为空，请重新选择素材");
@@ -311,6 +350,157 @@ public class MainActivity extends Activity {
             if(cr.update(u,info,null,null)<1)throw new IOException("相册刷新失败，请再试一次");
             published=true;return u;
         }finally{if(!published)try{cr.delete(u,null,null);}catch(Exception ignored){}}
+    }
+    // The picker result is the only input to this path. A manual Editor is
+    // created only if the user later elects to adjust the original.
+    void automatic(Uri source,boolean isVideo,String mime){
+        if(saving||loading)return;
+        saving=true;
+        cancelJob=false;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        LinearLayout body=col(this);pad(body,22,20,22,8);
+        LinearLayout head=add(body,row(this),MATCH,36);
+        add(head,icon(this,R.drawable.i_magic,PRIMARY,26,null),28,32);
+        spacer(head,10);
+        TextView title=add(head,line(this,"正在识别水印",18,INK,true),0,36,1);
+        TextView percent=add(head,line(this,"0%",14,PRIMARY,true),WRAP,36);
+        ProgressBar bar=add(body,new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal),MATCH,30);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(PRIMARY));bar.setMax(100);
+        TextView hint=add(body,txt(this,"完成后自动保存到相册。请保持轻剪在前台。",14,SUB,false),MATCH,WRAP);
+        busy=new AlertDialog.Builder(this).setView(body).setCancelable(false).setNegativeButton("取消处理",null).show();
+        busy.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
+            cancelJob=true;v.setEnabled(false);title.setText("正在取消…");hint.setText("原文件会保留");
+        });
+        io.execute(()->{
+            File temp=null;
+            try{
+                boolean movie=isVideo;
+                if(!isVideo&&(mime==null||!mime.startsWith("image/"))){
+                    // Some document providers omit MIME information.
+                    MediaMetadataRetriever meta=new MediaMetadataRetriever();
+                    try {
+                        meta.setDataSource(this,source);
+                        movie="yes".equals(meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO))
+                                && meta(meta,MediaMetadataRetriever.METADATA_KEY_DURATION)>0;
+                    }catch(RuntimeException ignored){}finally{meta.release();}
+                }
+                final boolean video=movie;
+                final boolean png=!video&&!"image/jpeg".equalsIgnoreCase(mime);
+                final String suffix=video?".mp4":png?".png":".jpg";
+                final int scanEnd=video?40:45;
+                class Stage implements VideoExport.Listener {
+                    final int base,range;
+                    int last=-1;
+                    Stage(int from,int to){base=from;range=to-from;}
+                    public boolean cancelled(){return cancelJob;}
+                    public void progress(int p){
+                        int now=base+range*p/100;
+                        if(now<=last)return;
+                        last=now;
+                        ui(()->{if(!cancelJob){bar.setProgress(now);percent.setText(now+"%");}});
+                    }
+                }
+                Stage scan=new Stage(0,scanEnd);
+                if(video)ui(()->{if(!cancelJob)title.setText("正在定位视频水印");});
+                Edit job=AutoClean.analyze(this,source,video,scan);
+                AutoClean.check(scan);
+                if(job.masks.isEmpty()){
+                    ui(()->{
+                        done(null);
+                        if(cancelJob){toast(this,"已取消处理");return;}
+                        new AlertDialog.Builder(this).setTitle("未识别到明确水印")
+                                .setMessage("原文件未改动，也没有另存副本。过淡、满屏或与背景混在一起的水印可能识别不到。")
+                                .setPositiveButton("完成",null)
+                                .setNeutralButton("手动去印",(d,k)->load(source,video,Editor.CLEAN)).show();
+                    });
+                    return;
+                }
+                ui(()->{
+                    if(!cancelJob){
+                        title.setText(video?"正在修复视频":"正在修复图片");
+                        hint.setText(video?"自动跟随水印位置。请保持轻剪在前台。":"正在用周围的画面填补水印，原图会保留。");
+                    }
+                });
+                temp=File.createTempFile("qj_clean_",suffix,getCacheDir());
+                Stage restoring=new Stage(scanEnd,96);
+                restoring.progress(0);
+                if(video)VideoExport.run(this,source,temp,job,restoring);
+                else Photo.export(this,source,job,temp,png);
+                AutoClean.check(scan);
+                String filename="QJ_Clean_"+new java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+suffix;
+                ui(()->{if(!cancelJob)title.setText("正在保存到相册");});
+                restoring.progress(100);
+                Uri output=publish(temp,filename,video,png);
+                remember(output,video);
+                ui(()->{
+                    done(null);
+                    home();
+                    showAutomaticResult(source,output,video);
+                });
+            }catch(Exception|OutOfMemoryError ex){
+                android.util.Log.w("QingJian","Automatic repair failed",ex);
+                boolean stopped=cancelJob||ex instanceof CancellationException;
+                String message=ex.getMessage();
+                ui(()->{
+                    done(null);
+                    if(stopped){toast(this,"已取消处理，原文件已保留");return;}
+                    String reason=message!=null&&message.matches("(?s).*[一-鿿].*") ? message
+                            : "请确认素材已下载到本机，并检查剩余空间。建议使用普通图片或 SDR 视频。";
+                    new AlertDialog.Builder(this).setTitle("未能完成自动处理").setMessage(reason)
+                        .setPositiveButton("知道了",null)
+                        .setNeutralButton("手动编辑",(d,k)->load(source,isVideo,Editor.CLEAN)).show();
+                });
+            }finally{
+                if(temp!=null)temp.delete();
+            }
+        });
+    }
+
+    private void showAutomaticResult(Uri original,Uri saved,boolean video){
+        LinearLayout body=col(this);pad(body,21,18,21,4);
+        add(body,txt(this,"已保存到相册",20,INK,true),MATCH,34);
+        add(body,txt(this,(video?"Movies":"Pictures")+"/轻剪  ·  原件已保留",13,SUB,false),MATCH,24);
+        spacer(body,10);
+        ImageView image=add(body,new ImageView(this),MATCH,168);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setBackground(bg(image,LIGHT,13));image.setClipToOutline(true);
+        image.setContentDescription("查看自动修复后的"+(video?"视频":"图片"));
+        image.setOnClickListener(v->open(saved,video,false));
+        TextView detail=add(body,line(this,"点预览查看完整作品",12,SUB,false),MATCH,36);
+        detail.setGravity(Gravity.CENTER);
+        LinearLayout row=add(body,row(this),MATCH,44);
+        add(row,btn(this,"查看",PRIMARY,MINT,v->open(saved,video,false)),0,MATCH,1);
+        spacer(row,10);
+        add(row,btn(this,"分享",PRIMARY,MINT,v->open(saved,video,true)),0,MATCH,1);
+        spacer(body,2);
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(body).setPositiveButton("完成",null)
+                .setNeutralButton("手动修原件",(d,k)->load(original,video,Editor.CLEAN)).show();
+        io.execute(()->{
+            try{
+                Bitmap after=getContentResolver().loadThumbnail(saved,new android.util.Size(800,800),null);
+                ui(()->{if(dialog.isShowing())image.setImageBitmap(after);});
+                if(video)return;
+                Bitmap before=Photo.load(this,original,800);
+                ui(()->{
+                    if(!dialog.isShowing())return;
+                    detail.setText("按住图片看原图，松开看修复效果");
+                    image.setOnTouchListener((v,event)->{
+                        switch(event.getActionMasked()){
+                            case MotionEvent.ACTION_DOWN:
+                                image.setImageBitmap(before);detail.setText("原图");return true;
+                            case MotionEvent.ACTION_CANCEL:
+                            case MotionEvent.ACTION_UP:
+                                image.setImageBitmap(after);detail.setText("按住图片看原图，松开看修复效果");return true;
+                            default:return true;
+                        }
+                    });
+                });
+            }catch(Exception|OutOfMemoryError ignored){
+                ui(()->{if(dialog.isShowing()&&image.getDrawable()==null){
+                    image.setVisibility(View.GONE);detail.setText("点「查看」检查处理效果");
+                }});
+            }
+        });
     }
     void actions(Uri u,boolean video){
         new AlertDialog.Builder(this).setTitle(video?"已导出的视频":"已导出的图片")

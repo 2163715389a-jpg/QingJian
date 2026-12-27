@@ -107,6 +107,7 @@ final class Repair {
         for (int y = 0; y < h; y += rows) {
             int count = Math.min(rows, h - y);
             fill(horizontal, vertical, pixels, w, y, count);
+            if (exporting && m.traceInk && count == h) StrokeRepair.refine(src, l, t, w, h, pixels);
             patch.bitmap.setPixels(pixels, 0, w, 0, 0, w, count);
             from.set(0, 0, w, count);
             band.set(dst.left, dst.top + dst.height() * y / h,

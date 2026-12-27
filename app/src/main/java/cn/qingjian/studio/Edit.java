@@ -25,7 +25,7 @@ final class Edit {
 
     static final class Mask {
         RectF rect = new RectF();
-        boolean solid;
+        boolean solid, traceInk;
         // 0 = privacy mask, 1 = directional fill, 2 = displaced source patch.
         int repair;
         float offsetX, offsetY;
@@ -84,7 +84,7 @@ final class Edit {
             m.rect.set(rect);
             for (Map.Entry<Long, RectF> k : keys.entrySet())
                 m.keys.put(k.getKey(), new RectF(k.getValue()));
-            m.solid = solid;
+            m.solid = solid; m.traceInk = traceInk;
             m.repair = repair;
             m.offsetX = offsetX;
             m.offsetY = offsetY;
