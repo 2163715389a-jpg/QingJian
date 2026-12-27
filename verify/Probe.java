@@ -24,7 +24,7 @@ public class Probe extends Instrumentation {
         try{
             check(base!=null,"Storage unavailable");
             status("API "+Build.VERSION.SDK_INT+" output "+base);
-            photo();video();status("PASS");
+            photo();video();autoPhoto();autoVideo();status("PASS");
         }catch(Throwable e){status(android.util.Log.getStackTraceString(e));rc=0;}
         ret.putString("stream",log.toString());finish(rc,ret);
     }
@@ -89,5 +89,62 @@ public class Probe extends Instrumentation {
             avc|="video/avc".equals(type);aac|="audio/mp4a-latm".equals(type);
         }
         ex.release();check(avc&&aac,"missing AVC or AAC");status("AVC and AAC passed");
+    }
+    private static final VideoExport.Listener autoListener = new VideoExport.Listener(){
+        public boolean cancelled(){return false;}
+        public void progress(int percent){}
+    };
+    void autoPhoto()throws Exception{
+        int bg=0xff2086ae;
+        Bitmap bitmap=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(bitmap);
+        canvas.drawColor(bg);
+        Paint label=new Paint(Paint.ANTI_ALIAS_FLAG);
+        label.setColor(0xff6bce98);
+        canvas.drawRect(220,140,420,220,label);
+        check(AutoClean.photo(bitmap,new Edit())==0,"unmarked photo");
+        label.setTextSize(26);
+        label.setColor(0xd9ffffff);
+        canvas.drawText("Photo Pro",28,48,label);
+        File src=new File(base,"auto-input.png"),out=new File(base,"auto.png");
+        try(FileOutputStream os=new FileOutputStream(src)){
+            check(bitmap.compress(Bitmap.CompressFormat.PNG,100,os),"test image");
+        }
+        bitmap.recycle();
+        Uri uri=Uri.fromFile(src);
+        Edit plan=AutoClean.analyze(a,uri,false,autoListener);
+        check(!plan.masks.isEmpty(),"no text detected");
+        Photo.export(a,uri,plan,out,true);
+        Bitmap after=BitmapFactory.decodeFile(out.getAbsolutePath());
+        int peak=0;
+        for(int y=15;y<56;y++)for(int x=16;x<176;x++)peak=Math.max(peak,Color.red(after.getPixel(x,y)));
+        check(peak<70 && after.getPixel(320,180)==0xff6bce98,"automatic image fill");
+        after.recycle();
+        status("Automatic photo detection, fill and unmarked control passed");
+    }
+    void autoVideo()throws Exception{
+        Uri input=Uri.fromFile(new File(base,"source.mp4"));
+        Edit plan=AutoClean.analyze(a,input,true,autoListener);
+        check(plan.masks.size()>=2,"missing moving or static watermark");
+        File out=new File(base,"auto.mp4");
+        VideoExport.run(a,input,out,plan,autoListener);
+        MediaMetadataRetriever checkFrame=new MediaMetadataRetriever();
+        try{
+            checkFrame.setDataSource(out.getAbsolutePath());
+            check("yes".equals(checkFrame.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)),"audio missing");
+            for(int i=0;i<24;i++){
+                Bitmap frame=checkFrame.getFrameAtTime(Math.round(i*1000000.0/12),MediaMetadataRetriever.OPTION_CLOSEST);
+                check(frame!=null,"cannot read frame "+i);
+                int peak=0;
+                for(int y=14;y<45;y++)for(int x=13+i*64/12;x<75+i*64/12;x++)
+                    peak=Math.max(peak,Color.red(frame.getPixel(x,y)));
+                for(int y=140;y<166;y++)for(int x=235;x<300;x++)
+                    peak=Math.max(peak,Color.red(frame.getPixel(x,y)));
+                check(peak<100,"residual in frame "+i);
+                check(Color.green(frame.getPixel(160,93))>174,"changed center");
+                frame.recycle();
+            }
+        }finally{checkFrame.release();}
+        status("Automatic moving and static repair, 24 frames and audio passed");
     }
 }
