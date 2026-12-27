@@ -24,7 +24,7 @@ public class Probe extends Instrumentation {
         try{
             check(base!=null,"Storage unavailable");
             status("API "+Build.VERSION.SDK_INT+" output "+base);
-            photo();video();autoPhoto();pairedBadge();texturedCorner();tiled();autoVideo();status("PASS");
+            photo();video();autoPhoto();pairedBadge();texturedCorner();objectEdge();tiled();autoVideo();status("PASS");
         }catch(Throwable e){status(android.util.Log.getStackTraceString(e));rc=0;}
         ret.putString("stream",log.toString());finish(rc,ret);
     }
@@ -191,6 +191,34 @@ public class Probe extends Instrumentation {
         check(gradient>55*25*9,"vertical smearing in texture");
         check(px[10*w+230]==0xffbababa&&px[100*w+40]==0xff818181,"outside changed");
         status("Slanted edge and texture repair passed");
+    }
+    // Generated panel, sloping lip and a curved dark cable under narrow
+    // white strokes. Check that the band between glyphs is not stretched.
+    void objectEdge(){
+        int w=444,h=254;
+        int[] badge={291,90,382,140},line={142,156,380,184},px=new int[w*h];
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            int v=y<126+(x-291)*.051?152+(x*33+y*13)%10:y<170?30:186;
+            if(x>383&&y>138)v=172;
+            int mid=240+(y-155)*(y-155)/90;
+            if(y>=148&&Math.abs(x-mid)<10)v=19;
+            px[y*w+x]=0xff000000|v*0x010101;
+        }
+        for(int y=90;y<140;y++)for(int x=291;x<382;x++)px[y*w+x]=0xfffcfcfc;
+        for(int y=156;y<184;y++)for(int x=142;x<380;x++)
+            if((x-142)%16<3||((y==160||y==161||y==177||y==178)&&(x-142)%16<11))
+                px[y*w+x]=0xfffbfbfb;
+        check(RimFill.apply(px,w,h,badge,147),"one-sided edge not recognized");
+        check(WeaveFill.apply(px,w,h,line),"mixed background not recognized");
+        for(int x=291;x<378;x++)
+            check(Color.red(px[120*w+x])-Color.red(px[135*w+x])>90,"object lip missing");
+        for(int y=156;y<184;y++){
+            for(int x=142;x<380;x++)check(Color.red(px[y*w+x])<220,"glyphs remain");
+            int mid=240+(y-155)*(y-155)/90;
+            check(Color.red(px[y*w+mid])<65,"cable broken");
+        }
+        check(px[189*w+183]==0xffbababa,"clean surface changed");
+        status("Object edge, mixed background and cable continuity passed");
     }
     void tiled()throws Exception{
         Bitmap input=Bitmap.createBitmap(720,400,Bitmap.Config.ARGB_8888);
