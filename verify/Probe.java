@@ -24,7 +24,7 @@ public class Probe extends Instrumentation {
         try{
             check(base!=null,"Storage unavailable");
             status("API "+Build.VERSION.SDK_INT+" output "+base);
-            photo();video();autoPhoto();autoVideo();status("PASS");
+            photo();video();autoPhoto();tiled();autoVideo();status("PASS");
         }catch(Throwable e){status(android.util.Log.getStackTraceString(e));rc=0;}
         ret.putString("stream",log.toString());finish(rc,ret);
     }
@@ -121,6 +121,35 @@ public class Probe extends Instrumentation {
         check(peak<70 && after.getPixel(320,180)==0xff6bce98,"automatic image fill");
         after.recycle();
         status("Automatic photo detection, fill and unmarked control passed");
+    }
+    void tiled()throws Exception{
+        Bitmap input=Bitmap.createBitmap(720,400,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(input);
+        c.drawColor(0xff26749a);
+        Paint label=new Paint(Paint.ANTI_ALIAS_FLAG);
+        label.setTextSize(21);
+        label.setFakeBoldText(true);
+        label.setColor(0x59ffffff);
+        for(int row=0;row<5;row++)for(int col=0;col<4;col++){
+            c.save();
+            c.translate(12+col*176+(row%2)*88,58+row*80);
+            c.rotate(-24);
+            c.drawText("SAMPLE",0,0,label);
+            c.restore();
+        }
+        Edit job=new Edit();
+        check(AutoClean.photo(input,job)>0&&job.pattern!=null,"no repeated mark");
+        int[] raw=new int[720*400],out=new int[raw.length];
+        input.getPixels(raw,0,720,0,0,720,400);
+        input.recycle();
+        job.pattern.restore(raw,out,720,400,0,400);
+        long before=0,after=0;
+        for(int p=0;p<raw.length;p++){
+            before+=Math.abs((raw[p]>>16&255)-38);
+            after+=Math.abs((out[p]>>16&255)-38);
+        }
+        check(before>10000&&after<before*.3f,"repeated semi-transparent ink remained");
+        status("Tiled translucent repair passed");
     }
     void autoVideo()throws Exception{
         Uri input=Uri.fromFile(new File(base,"source.mp4"));
