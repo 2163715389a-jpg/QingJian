@@ -24,7 +24,7 @@ public class Probe extends Instrumentation {
         try{
             check(base!=null,"Storage unavailable");
             status("API "+Build.VERSION.SDK_INT+" output "+base);
-            photo();video();autoPhoto();pairedBadge();tiled();autoVideo();status("PASS");
+            photo();video();autoPhoto();pairedBadge();texturedCorner();tiled();autoVideo();status("PASS");
         }catch(Throwable e){status(android.util.Log.getStackTraceString(e));rc=0;}
         ret.putString("stream",log.toString());finish(rc,ret);
     }
@@ -163,6 +163,34 @@ public class Probe extends Instrumentation {
         check(result.getPixel(600,1120)==dark && result.getPixel(831,1125)==gray,"unrelated pixels changed");
         result.recycle();
         status("Paired badge and account row passed");
+    }
+    // No source photo is needed. Check a sloping panel, a band of texture
+    // and a smooth strip behind bright lettering, all in one local patch.
+    void texturedCorner(){
+        int w=350,h=182;
+        int[] px=new int[w*h],badge={224,47,304,89},line={95,103,305,128};
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            int v=y<52-(x-224)/35?186:129;
+            if(y>=90&&x>=112&&x<183)v=38+((x*37+y*51+x*y)%104);
+            px[y*w+x]=0xff000000|v*0x010101;
+        }
+        for(int y=47;y<89;y++)for(int x=224;x<304;x++)px[y*w+x]=0xfffafafa;
+        for(int y=103;y<128;y++)for(int x=95;x<305;x++){
+            if((x-95)%15<3||(y-103)%12<2)px[y*w+x]=0xfffafafa;
+        }
+        BadgeRepair.apply(px,w,h,badge,line);
+        for(int x=224;x<304;x++){
+            check(Color.red(px[47*w+x])-Color.red(px[55*w+x])>=46,"panel edge missing");
+        }
+        int gradient=0;
+        for(int y=103;y<128;y++)for(int x=95;x<305;x++){
+            int v=Color.red(px[y*w+x]);
+            check(v<180,"account remnant");
+            if(x>=120&&x<175)gradient+=Math.abs(v-Color.red(px[(y+1)*w+x]));
+        }
+        check(gradient>55*25*9,"vertical smearing in texture");
+        check(px[10*w+230]==0xffbababa&&px[100*w+40]==0xff818181,"outside changed");
+        status("Slanted edge and texture repair passed");
     }
     void tiled()throws Exception{
         Bitmap input=Bitmap.createBitmap(720,400,Bitmap.Config.ARGB_8888);
