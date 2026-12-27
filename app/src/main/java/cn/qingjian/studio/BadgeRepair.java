@@ -11,8 +11,8 @@ final class BadgeRepair {
         int limit=h-1;
         if(line!=null&&line.length>=4&&badge!=null&&badge.length>=4&&line[1]>badge[3])
             limit=Math.min(limit,(line[1]+badge[3]-1)/2);
-        bridge(px,w,h,badge,false,limit);
-        bridge(px,w,h,line,true,h-1);
+        if(!EdgeFill.apply(px,w,h,badge,limit))bridge(px,w,h,badge,false,limit);
+        if(!TextFill.apply(px,w,h,line))bridge(px,w,h,line,true,h-1);
     }
     private static int clamp(int x,int hi) {return x<0?0:x>hi?hi:x;}
     private static int rgb(int c,int s){return (c>>>s)&255;}
@@ -20,7 +20,7 @@ final class BadgeRepair {
         int r=rgb(a,16)-rgb(b,16),g=rgb(a,8)-rgb(b,8),bl=rgb(a,0)-rgb(b,0);
         return Math.min(2200,(r*r+2*g*g+bl*bl)*.25f);
     }
-    private static int mix(int a,int b,float t) {
+    static int mix(int a,int b,float t) {
         int k=clamp(Math.round(t*256),256),m=256-k;
         int rb=(((a&0xff00ff)*m+(b&0xff00ff)*k+0x800080)>>>8)&0xff00ff;
         int g=(((a&0xff00)*m+(b&0xff00)*k+0x8000)>>>8)&0xff00;

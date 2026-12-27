@@ -20,7 +20,42 @@ final class WatermarkDetector {
     }
 
     static List<Hit> detect(int[] argb, int w, int h) {
-        return new WatermarkDetector().frame(argb,w,h);
+        List<Hit> hits=new WatermarkDetector().frame(argb,w,h);
+        if(hits.size()<4)return hits;
+        // A photographed settings panel can have a grey cast and skew. Do
+        // not erase ordinary text arranged in several rows AND columns.
+        // This guard is photo-only. Leave corner signatures eligible.
+        ArrayList<Hit> labels=new ArrayList<>();
+        for(Hit p:hits){
+            int height=p.bottom-p.top;
+            if(p.top<h*.10f||p.bottom>h*.90f||p.left<w*.055f||p.right>w*.945f||
+                    height>h*.07f||p.right-p.left<height*1.6f)continue;
+            int pale=0,count=0;
+            for(int y=p.top;y<p.bottom;y+=2)for(int x=p.left;x<p.right;x+=2){
+                int c=argb[y*w+x],g=c>>>8&255;
+                if(g>175&&Math.abs((c>>>16&255)-g)+Math.abs((c&255)-g)<40)pale++;
+                count++;
+            }
+            if(pale>.60f*count)labels.add(p);
+        }
+        if(labels.size()<4)return hits;
+        for(Hit a:labels){
+            boolean row=false,column=false;
+            int height=a.bottom-a.top;
+            for(Hit b:labels){
+                if(a==b)continue;
+                if(Math.abs(a.top-b.top)<height*.48f &&
+                        Math.max(a.left,b.left)>=Math.min(a.right,b.right))row=true;
+                if(Math.abs(a.top-b.top)>height*1.6f &&
+                        Math.min(Math.abs(a.left-b.left),Math.abs(a.right-b.right))<height)column=true;
+            }
+            if(row&&column){
+                List<Hit> filtered=new ArrayList<>(hits);
+                filtered.removeAll(labels);
+                return filtered;
+            }
+        }
+        return hits;
     }
 
     /**
