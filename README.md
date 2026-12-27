@@ -1,8 +1,8 @@
 # 轻剪 · QingJian
 
-**[下载轻剪 1.3.2 图片修复版](https://github.com/2163715389a-jpg/QingJian/raw/refs/heads/main/downloads/QingJian-1.3.2.apk)**　·　[1.3.2 安卓工程](https://github.com/2163715389a-jpg/QingJian/raw/refs/heads/main/downloads/QingJian-1.3.2-source.zip)　·　[校验值](downloads/SHA256SUMS)
+**[下载轻剪 1.3.3 图片修复版](https://github.com/2163715389a-jpg/QingJian/raw/refs/heads/main/downloads/QingJian-1.3.3.apk)**　·　[1.3.3 安卓工程](https://github.com/2163715389a-jpg/QingJian/raw/refs/heads/main/downloads/QingJian-1.3.3-source.zip)　·　[校验值](downloads/SHA256SUMS)
 
-1.3.2 改进了白色角标下的窗口边线和账号行下的树叶纹理。请在「轻剪 1.3.2 修复版」里选择带水印的原图。可以直接覆盖安装 1.3.1 修复版，也可以与 1.3 正式版并存。
+1.3.3 改进了白色角标和账号文字下方的电线、布纹与物体边缘，减少误擦金属反光。可以直接覆盖安装 1.3.1 和 1.3.2 修复版，与 1.3 正式版并存。请打开「轻剪 1.3.3 修复版」，重新选择最初带水印的图片。
 
 [下载 1.3 正式版](https://github.com/2163715389a-jpg/QingJian/releases/download/v1.3.0/QingJian-1.3.apk)　·　[1.3 正式版源码](https://github.com/2163715389a-jpg/QingJian/tree/v1.3.0)　·　[全部版本](https://github.com/2163715389a-jpg/QingJian/releases)
 
@@ -22,6 +22,14 @@
 点首页绿色的「一键去水印」，选择一张图片或一段视频，保持应用在前台。轻剪自动识别、修复并将副本保存到相册，无需画框、设置时间或点导出。原件保留。
 
 如果相册打不开或选好后自动返回，长按同一个按钮，从系统文件中选择。点「试试去水印」可以用自带的样图体验。图片处理完成后，按住结果图看原图，松开看修复效果。视频可以直接播放。处理过程中可以取消。如果没有找到明确目标，轻剪会给出提示，避免另存一份相同的文件。
+
+## 1.3.3 修复内容
+
+针对角标下方有电线、织物或阴影的照片，重新估计账号行的范围，识别白色笔画，参考笔画两边的颜色和方向恢复纹理。在只有一侧能看到完整物体边缘时，尝试延续边线，补回表面明暗和颗粒。
+
+照片中已经检测到成组的角标和账号时，对其他低置信度区域采取保守处理，减少将金属反光或物体本身的文字误认为水印。其他独立的弱水印仍可能漏检。此版本不改变视频处理逻辑。
+
+请选最初带水印的原图。遮挡下的细节由相邻的内容估算，可能与原物有差异，处理后请检查保留的纹理。
 
 ## 1.3.2 修复内容
 
@@ -50,7 +58,7 @@
 
 ## 安装
 
-包名为 `cn.qingjian.studio.cornerfix`，版本码为 7。分发版沿用 1.3.1 修复版的包名和签名，可以覆盖安装。与 1.3 可并存，打开桌面上的「轻剪 1.3.2 修复版」使用。源码包不含发布私钥或用户照片。
+包名为 `cn.qingjian.studio.cornerfix`，版本码为 8。分发版沿用 1.3.1 和 1.3.2 修复版的包名和签名，可以覆盖安装。与 1.3 可并存，打开桌面上的「轻剪 1.3.3 修复版」使用。源码包不含发布私钥或用户照片。
 
 ## 手动去印
 
@@ -122,7 +130,7 @@ adb shell am instrument -w cn.qingjian.studio.verify/cn.qingjian.studio.Probe
 ## 代码位置
 
 - AutoClean 负责自动分析和抽帧，WatermarkDetector 根据局部对比度、字形分组和角标特征评估候选区域。AutoTracks 负责时序匹配和运动估计，StrokeRepair 和 AlphaRepair 负责笔画识别和透明度估计。
-- CornerStamp 将白色角标与下方账号行组合定位。BadgeRepair 分别处理两块区域。EdgeFill 根据两侧明暗变化对齐边线和投影，TextFill 用附近的纹理块修复浅色笔画。无法可靠匹配时沿用原有的边界对齐修复。
+- CornerStamp 将白色角标与下方账号行组合定位。BadgeRepair 分别处理两块区域。EdgeFill 根据两侧明暗变化对齐边线和投影，RimFill 延续单侧边线，WeaveFill 在深浅背景上沿多个方向重建笔画下的细节，TextFill 用附近的纹理块修复深色背景上的浅色笔画。无法可靠匹配时沿用原有的边界对齐修复。
 - InkGrid 通过二维自相关估计重复间距，PeriodicInk 从多个位置推算字形和透明度，在照片上按条带恢复背景，并为视频修复提供纹理和生效时段。
 - MainActivity 负责导入、后台导出、截帧、相册写入和取消。Home 与 Ui 负责首页、历史记录和界面组件。
 - Board、Editor、PositionBar 和 Timeline 负责选框、橙色取样区、时间定位、撤销及预览。Edit 负责状态与关键帧插值。
