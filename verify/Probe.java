@@ -24,7 +24,7 @@ public class Probe extends Instrumentation {
         try{
             check(base!=null,"Storage unavailable");
             status("API "+Build.VERSION.SDK_INT+" output "+base);
-            photo();video();autoPhoto();tiled();autoVideo();status("PASS");
+            photo();video();autoPhoto();pairedBadge();tiled();autoVideo();status("PASS");
         }catch(Throwable e){status(android.util.Log.getStackTraceString(e));rc=0;}
         ret.putString("stream",log.toString());finish(rc,ret);
     }
@@ -121,6 +121,48 @@ public class Probe extends Instrumentation {
         check(peak<70 && after.getPixel(320,180)==0xff6bce98,"automatic image fill");
         after.recycle();
         status("Automatic photo detection, fill and unmarked control passed");
+    }
+    // The account prefix and the nickname sit on differently coloured surfaces.
+    // The rounded badge is well separated vertically and must not be lost.
+    void pairedBadge()throws Exception{
+        Bitmap pic=Bitmap.createBitmap(900,1200,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(pic);
+        int dark=0xff784533,gray=0xffad9d99;
+        c.drawColor(dark);
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(gray);
+        c.drawRect(746,0,900,1200,p);
+        p.setColor(0xfffcfcfc);
+        c.drawRoundRect(790,1073,870,1117,11,11,p);
+        int[] control=new int[900*1200];
+        pic.getPixels(control,0,900,0,0,900,1200);
+        check(CornerStamp.find(control,900,1200)==null,"blank badge mistaken for logo");
+        p.setColor(0xff666666);
+        p.setTextSize(26);p.setFakeBoldText(true);
+        c.drawText("ID",797,1105,p);
+        c.drawText("99",828,1105,p);
+        pic.getPixels(control,0,900,0,0,900,1200);
+        check(CornerStamp.find(control,900,1200)==null,"missing account line");
+        p.setColor(0xfff9f9f9);p.setTextSize(25);
+        c.drawText("User ID:",655,1153,p);
+        c.drawText("Test 998",764,1153,p);
+        Edit plan=new Edit();
+        plan.automatic=true;
+        check(AutoClean.photo(pic,plan)>0&&plan.hasRepairs()&&plan.corner!=null,"missed grouped badge");
+        check(plan.corner.project(plan.corner.line,900,1200)[0]<670,"missed account prefix");
+        File src=new File(base,"pair.png"),out=new File(base,"pair-result.png");
+        try(FileOutputStream sink=new FileOutputStream(src)){
+            check(pic.compress(Bitmap.CompressFormat.PNG,100,sink),"badge fixture");
+        }
+        pic.recycle();
+        Photo.export(a,Uri.fromFile(src),plan.copy(),out,true);
+        Bitmap result=BitmapFactory.decodeFile(out.getPath());
+        check(result.getWidth()==900&&result.getHeight()==1200,"changed dimensions");
+        for(int y=1070;y<1163;y++)for(int x=649;x<880;x++)
+            check(Color.red(result.getPixel(x,y))<210,"bright pixels remain after export");
+        check(result.getPixel(600,1120)==dark && result.getPixel(831,1125)==gray,"unrelated pixels changed");
+        result.recycle();
+        status("Paired badge and account row passed");
     }
     void tiled()throws Exception{
         Bitmap input=Bitmap.createBitmap(720,400,Bitmap.Config.ARGB_8888);
