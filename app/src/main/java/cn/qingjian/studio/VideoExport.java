@@ -41,6 +41,7 @@ final class VideoExport {
     private ExportGL gl;
     private MediaFormat audioFormat;
     private ByteBuffer audioData;
+    private int maxFps=30,sourceBits;
     private int videoTrack = -1, audioTrack = -1, lastPercent = -1;
     private long lastVideoUs = -1, lastAudioUs = -1, firstFrame = -1, frameSlot = -1;
     private boolean inputDone, decoderDone, encoderDone, muxing;
@@ -93,6 +94,7 @@ final class VideoExport {
         video.selectTrack(vi);
         if (beginUs > 0) video.seekTo(beginUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
         MediaFormat src = video.getTrackFormat(vi);
+        sourceBits=src.getInteger(MediaFormat.KEY_BIT_RATE,0);
         int rotation = src.getInteger(MediaFormat.KEY_ROTATION, 0);
         // Rotation is applied exactly once by the renderer, before crop and masks.
         src.setInteger(MediaFormat.KEY_ROTATION, 0);
@@ -106,8 +108,14 @@ final class VideoExport {
         int fps = 30;
         Number rate = src.getNumber(MediaFormat.KEY_FRAME_RATE);
         if (rate != null && rate.doubleValue() > 0)
-            fps = Math.max(1, Math.min(30, Math.round(rate.floatValue())));
-        MediaFormat target = chooseFormat(fps);
+            fps = Math.max(1, Math.min(edit.automatic ? 60 : 30, Math.round(rate.floatValue())));
+        MediaFormat target;
+        try {
+            target=chooseFormat(fps,edit.automatic);
+        } catch(IOException unsupported) {
+            if(!edit.automatic)throw unsupported;
+            target=chooseFormat(Math.min(fps,30),false);
+        }
         encodeSurface = encoder.createInputSurface();
         encoder.start();
         gl = new ExportGL();
@@ -141,9 +149,9 @@ final class VideoExport {
     }
 
     /** Preserve the crop's aspect ratio, obey hardware alignment, respect the selected output size. */
-    private MediaFormat chooseFormat(int fps) throws IOException {
+    private MediaFormat chooseFormat(int fps,boolean high) throws IOException {
         double w = edit.width * edit.crop.width(), h = edit.height * edit.crop.height();
-        int wide = edit.compact ? 1280 : 1920, narrow = edit.compact ? 720 : 1080;
+        int wide = edit.compact ? 1280 : high ? 3840 : 1920, narrow = edit.compact ? 720 : high ? 2160 : 1080;
         double maximum = Math.min((double)wide / Math.max(w, h), (double)narrow / Math.min(w, h));
         if (Math.min(w, h) <= 0) throw new IOException("请重新选择裁剪范围");
         for (MediaCodecInfo ci : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
@@ -161,9 +169,13 @@ final class VideoExport {
             if (ow > (w >= h ? wide : narrow)) ow -= aw;
             if (oh > (h > w ? wide : narrow)) oh -= ah;
             if (!vc.isSizeSupported(ow, oh)) continue;
+            if(high && !vc.areSizeAndRateSupported(ow,oh,fps))continue;
             MediaFormat fmt = MediaFormat.createVideoFormat(AVC, ow, oh);
             fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            int bits = (int) (ow * oh * Math.max(15, fps) * (edit.compact ? 0.12 : 0.18));
+            int bits = (int) (ow * oh * Math.max(15, fps) * (edit.compact ? 0.12 : edit.automatic ? 0.26 : 0.18));
+            if(edit.automatic){
+                bits=Math.min(90000000,Math.max(bits,sourceBits));
+            }
             fmt.setInteger(MediaFormat.KEY_BIT_RATE, vc.getBitrateRange().clamp(Math.max(700000, bits)));
             fmt.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
@@ -171,6 +183,7 @@ final class VideoExport {
             try {
                 encoder = MediaCodec.createByCodecName(ci.getName());
                 encoder.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                maxFps=high?60:30;
                 return fmt;
             } catch (RuntimeException | IOException problem) {
                 releaseCodec(encoder);
@@ -219,7 +232,7 @@ final class VideoExport {
         boolean valid = frame && us >= beginUs && us < endUs;
         if (valid && firstFrame < 0) firstFrame = us;
         // 1 ms tolerance avoids accidental drops with millisecond timestamps at 30 Hz.
-        long slot = (us - firstFrame + 1000L) * 30L / 1000000L;
+        long slot = (us - firstFrame + 1000L) * maxFps / 1000000L;
         boolean show = valid && slot > frameSlot;
         decoder.releaseOutputBuffer(index, show);
         if (show) {

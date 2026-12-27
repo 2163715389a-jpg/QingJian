@@ -16,7 +16,7 @@ import java.util.concurrent.CancellationException;
  */
 final class AutoClean {
     private static final int PHOTO_EDGE = 960, VIDEO_EDGE = 640;
-    private static final int MAX_SAMPLES = 300;
+    private static final int MAX_SAMPLES = 600;
     private AutoClean() {}
 
     static void check(VideoExport.Listener listener) {
@@ -27,6 +27,7 @@ final class AutoClean {
     static Edit analyze(Context ctx, Uri src, boolean video, VideoExport.Listener listener) throws Exception {
         check(listener);
         Edit edit = new Edit();
+        edit.automatic = true;
         if (video) {
             MediaMetadataRetriever r = new MediaMetadataRetriever();
             try {
@@ -71,6 +72,10 @@ final class AutoClean {
         } finally {
             if (small != bitmap) small.recycle();
         }
+        edit.pattern = PeriodicInk.find(data,dw,dh);
+        // Repeated marks are recovered stroke by stroke in one pass. Filling
+        // rectangular detections on top would erase the intervening texture.
+        if (edit.pattern != null) return 1;
         List<WatermarkDetector.Hit> hits = WatermarkDetector.detect(data,dw,dh);
         int found = 0;
         float total = 0;
@@ -117,13 +122,14 @@ final class AutoClean {
         int frameCount = MainActivity.meta(r,MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT);
         int step = (int)Math.max(1,Math.min(250,frameCount>0 ? Math.round(duration/(double)frameCount) : 33));
         long last = Math.max(0, duration - step);
-        int samples = (int)Math.min(MAX_SAMPLES,1+(last + 199)/200);
+        int samples = (int)Math.min(MAX_SAMPLES,1+(last + 99)/100);
         if (frameCount>0) {
             // Very short, low-frame-count clips can switch corners in a single frame.
-            samples = duration<=3000 && frameCount<=36 ? frameCount : Math.min(frameCount,samples);
+            samples = duration<=5000 && frameCount<=96 ? frameCount : Math.min(frameCount,samples);
         }
         int edge = Math.min(Math.max(w,h),VIDEO_EDGE);
         AutoTracks tracks = new AutoTracks();
+        if(frameCount>0) tracks.setFrameInterval(step);
         WatermarkDetector detector = new WatermarkDetector();
         int[] px = null;
         int good = 0;
@@ -152,7 +158,11 @@ final class AutoClean {
                 if (px==null || px.length!=fw*fh) px = new int[fw*fh];
                 frame.getPixels(px,0,fw,0,0,fw,fh);
                 check(listener);
-                tracks.add(ms, px, fw, fh, detector.frame(px,fw,fh));
+                if(edit.pattern==null&&(good==0||i==samples/2&&samples>=6||i==samples/4&&samples>=48)){
+                    edit.pattern=PeriodicInk.find(px,fw,fh);
+                }
+                boolean tiled=edit.pattern!=null&&edit.pattern.observe(ms,px,fw,fh);
+                tracks.add(ms,px,fw,fh,tiled?null:detector.frame(px,fw,fh));
                 good++;
             } finally {
                 if (frame!=null) frame.recycle();
@@ -161,6 +171,7 @@ final class AutoClean {
         }
         if (good<1 || good*3 < samples*2) throw new IOException("未能读取足够的视频帧，请确认视频可正常播放");
         check(listener);
-        return tracks.finish(edit);
+        if(edit.pattern!=null&&!edit.pattern.confirm(good))edit.pattern=null;
+        return tracks.finish(edit)+(edit.pattern!=null?1:0);
     }
 }

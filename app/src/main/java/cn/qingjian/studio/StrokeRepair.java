@@ -3,9 +3,8 @@ package cn.qingjian.studio;
 import android.graphics.Bitmap;
 
 /**
- * For a high-contrast printed overlay on an uneven photograph, avoid replacing
- * the clean parts of the photograph between its letters. Only use this path
- * when a compact foreground colour is strongly over-represented in the box.
+ * Preserve details between letters. Try to invert a translucent neutral
+ * layer before filling opaque strokes from neighbouring photograph pixels.
  * On smooth backgrounds, multi-colour badges or ambiguous foregrounds keep
  * the four-sided background estimate.
  */
@@ -24,7 +23,7 @@ final class StrokeRepair {
     // original neighbouring pixels is read only from inside the photograph.
     static void refine(Bitmap photo, int left, int top, int w, int h, int[] base){
         int n=w*h;
-        if(n<300 || n>240000 || w<15 || h<12 || w<h*1.35f)return;
+        if(n<300 || n>240000 || w<15 || h<12)return;
         if(left==0||top==0||left+w>=photo.getWidth()||top+h>=photo.getHeight())return;
         int stride=w+2, count=stride*(h+2);
         int[] original=new int[count];
@@ -42,13 +41,19 @@ final class StrokeRepair {
                         ||(y>0&&(x==0||x==w+1)&&dist(c,original[k-stride])>240))rough++;
             }else inner[id]++;
         }
-        if(rough*12<edge)return;
+        if(rough*100<edge)return;
         int peak=-1;double best=.026;
         for(int i=0;i<4096;++i){
             double score=inner[i]/(double)n - 1.7*rim[i]/edge;
             if(score>best){peak=i;best=score;}
         }
-        if(peak<0)return;
+        // Solid white, black and saturated badges with an opaque core
+        // should continue using the opaque-stroke or background path.
+        boolean solid=best>.055 && (peak==0||peak==4095
+                ||(peak&0xf00)==0xf00&&(peak&15)==0
+                ||(peak&0xf00)==0&&(peak&15)==15);
+        if(!solid && AlphaRepair.apply(original,base,w,h))return;
+        if(w<h*1.35f || rough*12<edge || peak<0)return;
         int red=0,green=0,blue=0,ink=0;
         for(int c:original)if(bucket(c)==peak){red+=c>>16&255;green+=c>>8&255;blue+=c&255;ink++;}
         int color=0xff000000|(red/ink<<16)|(green/ink<<8)|(blue/ink);

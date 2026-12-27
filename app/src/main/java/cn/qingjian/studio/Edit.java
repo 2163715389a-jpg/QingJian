@@ -21,7 +21,8 @@ final class Edit {
     RectF crop = new RectF(0, 0, 1, 1);
     ArrayList<Mask> masks = new ArrayList<>();
     long startMs, endMs = Long.MAX_VALUE;
-    boolean mute, compact;
+    boolean mute, compact, automatic;
+    PeriodicInk pattern;
 
     static final class Mask {
         RectF rect = new RectF();
@@ -123,6 +124,8 @@ final class Edit {
         e.startMs = startMs;
         e.endMs = endMs;
         e.mute = mute;
+        e.automatic = automatic;
+        e.pattern = pattern;
         e.compact = compact;
         e.text = text;
         // Logos are read-only. Undo states and exports can safely share one.

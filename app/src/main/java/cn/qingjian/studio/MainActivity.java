@@ -404,12 +404,12 @@ public class MainActivity extends Activity {
                 if(video)ui(()->{if(!cancelJob)title.setText("正在定位视频水印");});
                 Edit job=AutoClean.analyze(this,source,video,scan);
                 AutoClean.check(scan);
-                if(job.masks.isEmpty()){
+                if(job.pattern==null&&job.masks.isEmpty()){
                     ui(()->{
                         done(null);
                         if(cancelJob){toast(this,"已取消处理");return;}
                         new AlertDialog.Builder(this).setTitle("未识别到明确水印")
-                                .setMessage("原文件未改动，也没有另存副本。过淡、满屏或与背景混在一起的水印可能识别不到。")
+                                .setMessage("原文件未改动，也没有另存副本。过淡、排列不规则或与背景混在一起的水印可能识别不到。")
                                 .setPositiveButton("完成",null)
                                 .setNeutralButton("手动去印",(d,k)->load(source,video,Editor.CLEAN)).show();
                     });
@@ -417,7 +417,7 @@ public class MainActivity extends Activity {
                 }
                 ui(()->{
                     if(!cancelJob){
-                        title.setText(video?"正在修复视频":"正在修复图片");
+                        title.setText(job.pattern!=null?"正在修复平铺水印":video?"正在修复视频":"正在修复图片");
                         hint.setText(video?"自动跟随水印位置。请保持轻剪在前台。":"正在用周围的画面填补水印，原图会保留。");
                     }
                 });

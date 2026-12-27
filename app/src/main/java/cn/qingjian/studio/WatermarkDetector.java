@@ -39,6 +39,7 @@ final class WatermarkDetector {
         }
     }
 
+    private final NeutralEdges neutral=new NeutralEdges();
     private int[] pixels, integral, queue;
     private byte[] layer, contrast, high, sharp, tint;
     private int w, h, minH, maxH;
@@ -145,6 +146,12 @@ final class WatermarkDetector {
             }
             if(active<.20f*total)process(tint);
         }
+        // Skip the expensive edge search for a confidently identified
+        // overlay. Keep scratch buffers private to this instance.
+        softLayers(radius*2);
+        boolean complete=false;
+        for(Hit p:found)if(p.score>=.79f){complete=true;break;}
+        if(!complete)neutral.look(pixels,w,h,queue,found);
         if(found.isEmpty())return Collections.emptyList();
         // Most of a white article or an app screenshot consists of many
         // repeated flat rows. Avoid deleting its labels as watermarks.
@@ -242,6 +249,51 @@ final class WatermarkDetector {
             }
         }
         return out;
+    }
+
+    // A neutral layer contracts the RGB range even on a coloured background
+    // with identical luminance. Reuse the flood-fill queue as signed luma
+    // scratch while the integral image is rebuilt for the RGB range.
+    private void softLayers(int radius){
+        Arrays.fill(sharp,(byte)0);
+        Arrays.fill(tint,(byte)0);
+        for(int y=0,k=0;y<h;y++){
+            int t=Math.max(0,y-radius),b=Math.min(h,y+radius+1);
+            int upper=t*(w+1),lower=b*(w+1);
+            for(int x=0;x<w;x++,k++){
+                int c=pixels[k],l=Math.max(0,x-radius),r=Math.min(w,x+radius+1);
+                int avg=(integral[lower+r]-integral[lower+l]-integral[upper+r]+integral[upper+l])/((r-l)*(b-t));
+                queue[k]=((c>>16&255)+2*(c>>8&255)+(c&255))/4-avg;
+            }
+        }
+        for(int y=0,k=0;y<h;y++){
+            int sum=0,offset=(y+1)*(w+1)+1;
+            for(int x=0;x<w;x++,k++){
+                int c=pixels[k],r=c>>16&255,g=c>>8&255,b=c&255;
+                int range=Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b));
+                sum+=range;
+                layer[k]=(byte)range;
+                integral[offset+x]=sum+integral[offset+x-w-1];
+            }
+        }
+        for(int y=0,k=0;y<h;y++){
+            int t=Math.max(0,y-radius),b=Math.min(h,y+radius+1);
+            int upper=t*(w+1),lower=b*(w+1);
+            for(int x=0;x<w;x++,k++){
+                if((pixels[k]>>>24)<96)continue;
+                int l=Math.max(0,x-radius),r=Math.min(w,x+radius+1);
+                int chroma=(integral[lower+r]-integral[lower+l]-integral[upper+r]+integral[upper+l])/((r-l)*(b-t));
+                int delta=chroma-(layer[k]&255),lum=queue[k];
+                int value=Math.max(Math.abs(lum),delta);
+                contrast[k]=(byte)(value>=5?Math.min(80,2*value):0);
+                if(delta>=Math.max(6,chroma/8))sharp[k]=1;
+                if(delta>=Math.max(14,chroma/4))tint[k]=1;
+                if(Math.abs(lum)>=6)high[k]=(byte)(lum>0?1:2);
+            }
+        }
+        process(sharp);
+        process(tint);
+        process(high);
     }
 
     private static int opponent(int color){
@@ -424,5 +476,105 @@ final class WatermarkDetector {
         if(d<8 && centerY>.19f && centerY<.81f && (length<.165f*w || shape>8.0f))return;
         int px=Math.max(3,(int)Math.ceil(d*.18)),py=Math.max(3,(int)Math.ceil(d*.21));
         found.add(new Hit(Math.max(0,l-px),Math.max(0,t-py),Math.min(w,r+px),Math.min(h,b+py),Math.min(.99f,score)));
+    }
+
+    /**
+     * For textured regions where thresholding fragments the strokes, seek
+     * clusters of similarly translucent edges. Each cell votes at 5 percent
+     * opacity intervals for black, grey and white. Requiring both polarities
+     * in both axes rejects isolated scene edges.
+     */
+    private static final class NeutralEdges {
+        // RGB pair votes for an opacity, and the direction of the transition
+        // along X or Y. The four directions occupy independent byte counters.
+        static void count(int a,int b,int axis,int[] hist,int start) {
+            int red=a>>16&255,green=a>>8&255,blue=a&255;
+            int r=(b>>16&255)-red,g=(b>>8&255)-green,u=(b&255)-blue;
+            int norm=r*r+g*g+u*u;
+            if(norm<172||norm>100000)return;
+            for(int j=0;j<3;j++){
+                int ink=j==2?255:j*128;
+                int x=ink-red,y=ink-green,z=ink-blue;
+                int dot=x*r+y*g+z*u;
+                int shift=axis;
+                int length=x*x+y*y+z*z;
+                if(dot<0){length+=norm-2*dot;dot=norm-dot;shift+=8;}
+                if(dot<length*.04f||dot>length*.755f||length<760)continue;
+                float alpha=dot/(float)length;
+                if(norm-alpha*dot>7+.0045f*norm)continue;
+                hist[start+j*18+Math.round(alpha*20)] += 1<<shift;
+            }
+        }
+        int[] hist;
+        byte[] labels;
+        static int sum(int a){return (a&255)+(a>>8&255)+(a>>16&255)+(a>>>24);}
+        void look(int[] px,int w,int h,int[] queue,List<Hit> out){
+            int s=Math.max(6,Math.min(10,(Math.min(w,h)+30)/54)),cw=(w+s-1)/s,ch=(h+s-1)/s,n=cw*ch;
+            if(hist==null||hist.length<54*n){hist=new int[54*n];labels=new byte[n];}
+            else {Arrays.fill(hist,0);Arrays.fill(labels,(byte)0);}
+            for(int y=1;y<h-1;y++){
+                int row=y/s*cw;
+                for(int x=1,k=y*w+1;x<w-1;x++,k++){
+                    int index=(row+x/s)*54;
+                    if((px[k]>>>24)!=255)continue;
+                    count(px[k-1],px[k+1],0,hist,index);
+                    count(px[k-w],px[k+w],16,hist,index);
+                }
+            }
+            for(int i=0;i<n;i++){
+                int best=0,which=0;
+                for(int m=2;m<52;m++){
+                    if(m%18<3||m%18>14)continue;
+                    int k=i*54+m;
+                    int support=hist[k-1]+hist[k]+hist[k+1],strength=sum(support)*2+sum(hist[k]);
+                    if(strength>best){best=strength;which=m;}
+                }
+                if(best>=s*2)labels[i]=(byte)which;
+            }
+            // Merge adjacent cells. A genuine overlay produces a narrow
+            // opacity peak even when the underlying colours are unrelated.
+            int[] bins=new int[18];
+            for(int i=0;i<n;i++){
+                int id=labels[i];
+                if(id==0)continue;
+                int l=cw,r=0,t=ch,b=0,tail=1;
+                queue[0]=i;labels[i]=0;
+                Arrays.fill(bins,0);
+                int f=0,v=0,g=0,j=0,total=0;
+                for(int head=0;head<tail;head++){
+                    int cur=queue[head],x=cur%cw,y=cur/cw;
+                    int offset=cur*54+id,support=hist[offset-1]+hist[offset]+hist[offset+1];
+                    for(int o=0;o<18;o++)bins[o]+=sum(hist[offset-id%18+o]);
+                    f+=support&255;v+=support>>8&255;g+=support>>16&255;j+=support>>>24;
+                    total+=sum(support);
+                    l=Math.min(l,x);r=Math.max(r,x+1);t=Math.min(t,y);b=Math.max(b,y+1);
+                    for(int a=Math.max(0,x-1);a<=Math.min(x+1,cw-1);a++)for(int u=Math.max(0,y-1);u<=Math.min(y+1,ch-1);u++){
+                        int p=u*cw+a;
+                        if(labels[p]!=0&&Math.abs(labels[p]-id)<=1){labels[p]=0;queue[tail++]=p;}
+                    }
+                }
+                int width=(r-l)*s,height=(b-t)*s;
+                if(tail<9||height<2*s||height>h*.22f||width>w*.6f||total<60
+                        ||Math.min(Math.min(f,v),Math.min(g,j))<6)continue;
+                int key=id%18;
+                for(int o=Math.max(3,id%18-1);o<=Math.min(14,id%18+1);o++)if(bins[o]>bins[key])key=o;
+                int center=bins[key],adjacent=bins[key-1]+bins[key+1],far=bins[key-2]+bins[key+2];
+                if(center<105||width<height*.70f||center<adjacent*1.17f||center<far*1.8f)continue;
+                if(l==0 || t==0 || r==cw || b==ch || f+v<.77f*(g+j))continue;
+                if(key<=3 && center<adjacent*1.65f)continue;
+                if(width<height*1.45f&&(center<145||g+j<.5f*(f+v)))continue;
+                if(tail<(r-l)*(b-t)*.2f||Math.min(f,v)<Math.max(f,v)*.35f||Math.min(g,j)<Math.max(g,j)*.35f)continue;
+                int pad=width<height*1.45f ? s : Math.max(s,(int)(height*.78f));
+                int a=Math.max(1,l*s-pad),c=Math.min(w-1,r*s+pad),e=Math.max(0,t*s-s),d=Math.min(h,b*s+s);
+                int x=a+c,y=e+d;
+                boolean known=false;
+                for(Hit other:out){
+                    if(other.score>=.72f&&other.left<c&&other.right>a&&other.bottom>e&&other.top<d){known=true;break;}
+                }
+                if(known)continue;
+                if(y>h*1.4f&&Math.abs(x-w)<w*.30f&&width>.2f*w)continue;
+                out.add(new Hit(a,e,c,d,.78f));
+            }
+        }
     }
 }

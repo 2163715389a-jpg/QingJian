@@ -281,6 +281,41 @@ final class Photo {
         return result;
     }
 
+    private static void restorePattern(Bitmap src,Bitmap out,PeriodicInk model) {
+        int w=src.getWidth(),h=src.getHeight();
+        // Refit the opacity stencil on the finest practical raster. Merely
+        // enlarging the preview would spread a thin stroke into clear pixels.
+        if(w!=model.width||h!=model.height){
+            float scale=Math.min(1f,(float)Math.sqrt(4000000d/(w*h)));
+            int fw=Math.round(w*scale),fh=Math.round(h*scale);
+            if(fw>=model.width*1.1f && Runtime.getRuntime().maxMemory()>
+                    Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory()+32L*fw*fh){
+                try{
+                    Bitmap sampling=scale==1f?src:Bitmap.createScaledBitmap(src,fw,fh,true);
+                    int[] data=new int[fw*fh];
+                    try{sampling.getPixels(data,0,fw,0,0,fw,fh);}
+                    finally{if(sampling!=src)sampling.recycle();}
+                    PeriodicInk fine=PeriodicInk.find(data,fw,fh);
+                    if(fine!=null&&model.agrees(fine))model=fine;
+                }catch(OutOfMemoryError noSpace){
+                    // The first stencil still applies to full-size pixels.
+                }
+            }
+        }
+        // Process bands with original pixels on both sides. Never read from
+        // the in-progress destination, including for a diagonal seam.
+        int border=72,rows=Math.min(h,Math.max(96,450000/w));
+        int length=w*Math.min(h,rows+2*border);
+        int[] pixels=new int[length],restored=new int[length];
+        for(int y=0;y<h;y+=rows){
+            if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+            int lo=Math.max(0,y-border),hi=Math.min(h,y+rows+border);
+            src.getPixels(pixels,0,w,0,lo,w,hi-lo);
+            model.restore(pixels,restored,w,hi-lo,lo,h);
+            out.setPixels(restored,(y-lo)*w,w,0,y,w,Math.min(h-y,rows));
+        }
+    }
+
     private static void render(Context ctx, Uri uri, Edit e, File file, boolean png, long limit, long frameMs)
             throws IOException {
         RectF crop = new RectF(e.crop);
@@ -300,6 +335,7 @@ final class Photo {
             RectF full = new RectF(-crop.left * w, -crop.top * h,
                     (1f - crop.left) * w, (1f - crop.top) * h);
             c.drawBitmap(src, null, full, new Paint(Paint.FILTER_BITMAP_FLAG));
+            if(e.pattern!=null&&frameMs<0) restorePattern(src,out,e.pattern);
             drawMasks(c, src, full, e, Math.max(0, frameMs), true);
             e.drawMark(c, new RectF(0, 0, outW, outH));
             if (!png) c.drawColor(Color.WHITE, android.graphics.PorterDuff.Mode.DST_OVER);
@@ -307,7 +343,7 @@ final class Photo {
             src = null;
             try (OutputStream stream = new BufferedOutputStream(new FileOutputStream(file))) {
                 if (!out.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
-                        png ? 100 : 95, stream)) throw new IOException("图片编码失败");
+                        png ? 100 : e.automatic ? 98 : 95, stream)) throw new IOException("图片编码失败");
             }
         } finally {
             if (src != null) src.recycle();

@@ -55,6 +55,7 @@ final class ExportGL {
             "uniform vec2 imageSize;\n" +
             "uniform vec4 bounds;\n" + // full upright source pixels
             "uniform vec2 grid;\n" +
+            "uniform int inkMode;\n" +
             "uniform int mode;\n" +
             "vec3 readRGB(vec2 p){\n" +
             "  return texture2D(movie, (toTexture * vec4(p, 0.0, 1.0)).xy).rgb;\n" +
@@ -96,10 +97,51 @@ final class ExportGL {
             "  if(total <= 0.0) return vec3(128.0/255.0);\n" +
             "  return (x.rgb*x.a + y.rgb*y.a) / total;\n" +
             "}\n" +
+            "vec3 cleanInk(vec2 p){\n" +
+            "  vec3 src = readRGB(p);\n" +
+            "  vec3 base = fillXY(p);\n" +
+            "  vec2 size = bounds.zw-bounds.xy;\n" +
+            "  vec2 rad = vec2(clamp(min(size.x,size.y)*0.145,2.0,14.0))/imageSize;\n" +
+            "  vec2 dx = vec2(rad.x,0.0), dy = vec2(0.0,rad.y);\n" +
+            "  vec3 l=readRGB(p-dx), r=readRGB(p+dx), t=readRGB(p-dy), b=readRGB(p+dy);\n" +
+            "  vec3 d1=readRGB(p+dx+dy),d2=readRGB(p-dx-dy);\n" +
+            "  vec3 d3=readRGB(p+dx-dy),d4=readRGB(p-dx+dy);\n" +
+            "  vec4 weights=1.0/(0.002+vec4(dot(l-r,l-r),dot(t-b,t-b),dot(d1-d2,d1-d2),dot(d3-d4,d3-d4)));\n" +
+            "  vec3 local=((l+r)*weights.x+(t+b)*weights.y+(d1+d2)*weights.z+(d3+d4)*weights.w)/(2.0*dot(weights,vec4(1.0)));\n" +
+            "  vec2 lo=max(bounds.xy-1.5,vec2(0.5))/imageSize, hi=min(bounds.zw+1.5,imageSize-0.5)/imageSize;\n" +
+            "  vec3 reference=base;\n" +
+            "  vec3 error=src-reference;\n" +
+            "  vec3 a=readRGB(vec2(p.x,lo.y)), z=readRGB(vec2(p.x,hi.y));\n" +
+            "  vec3 left=readRGB(vec2(lo.x,p.y)),right=readRGB(vec2(hi.x,p.y));\n" +
+            "  float spread=max(length(a-z),length(left-right));\n" +
+            "  float busy=smoothstep(0.065,0.34,spread);\n" +
+            "  float localFit=smoothstep(18.0,190.0,max(max(weights.x,weights.y),max(weights.z,weights.w)));\n" +
+            "  vec3 proposal=mix(base,local,localFit*0.84);\n" +
+            "  float residual=length(src-proposal);\n" +
+            "  float strong=smoothstep(0.055,0.18,residual)*smoothstep(0.045,0.24,length(error));\n" +
+            "  // Preserve clean texture within the moving envelope, including character counters.\n" +
+            "  return mix(base,mix(src,proposal,strong),busy);\n" +
+            "}\n" +
+            "vec3 unprint(vec2 p, vec4 mask){\n" +
+            "  vec3 src=readRGB(p);\n" +
+            "  if(mask.r<0.008)return src;\n" +
+            "  vec3 ink=vec3(mask.g);\n" +
+            "  float a=min(0.78,mask.r);\n" +
+            "  vec3 inv=clamp((src-ink*a)/(1.0-a),0.0,1.0);\n" +
+            "  vec2 span=vec2(clamp(min(imageSize.x,imageSize.y)*0.012,2.0,16.0))/imageSize;\n" +
+            "  vec2 u=vec2(span.x,0.0),v=vec2(0.0,span.y);\n" +
+            "  vec3 l=readRGB(p-u),r=readRGB(p+u),t=readRGB(p-v),b=readRGB(p+v);\n" +
+            "  float x=length(l-r)+texture2D(mark,p-u).r+texture2D(mark,p+u).r;\n" +
+            "  float y=length(t-b)+texture2D(mark,p-v).r+texture2D(mark,p+v).r;\n" +
+            "  vec3 expected=x<y?(l+r)*0.5:(t+b)*0.5;\n" +
+            "  float uniformity=1.0-smoothstep(0.01,0.11,min(x,y));\n" +
+            "  return mix(inv,expected,max(uniformity,smoothstep(0.62,0.86,mask.r)));\n" +
+            "}\n" +
             "void main(){\n" +
             "  vec2 p = crop.xy + crop.zw * uv;\n" +
             "  vec3 rgb;\n" +
             "  if(mode == 3) rgb = fillXY(p);\n" +
+            "  else if(mode == 5) rgb = cleanInk(p);\n" +
             "  else if(mode == 2) rgb = vec3(16.0, 17.0, 21.0) / 255.0;\n" +
             "  else {\n" +
             "    if(mode == 1) p = clamp((floor(p/grid) + vec2(0.5))*grid, 0.0, 1.0);\n" +
@@ -108,13 +150,17 @@ final class ExportGL {
             "  }\n" +
             // Android bitmaps contain premultiplied color, including antialiased text.
             "  vec4 layer = texture2D(mark, uv);\n" +
+            "  if(inkMode != 0){\n" +
+            "    if(inkMode == 2 && mode == 0)rgb = unprint(p,layer);\n" +
+            "    layer=vec4(0.0);\n" +
+            "  }\n" +
             "  gl_FragColor = vec4(layer.rgb + rgb * (1.0 - layer.a), 1.0);\n" +
             "}\n";
 
     private EGLDisplay display = EGL_NO_DISPLAY;
     private EGLContext context = EGL_NO_CONTEXT;
     private EGLSurface output = EGL_NO_SURFACE;
-    private int program, movie, mark, modeLoc, gridLoc, boundsLoc, matrixLoc;
+    private int program, movie, mark, inkLoc, modeLoc, gridLoc, boundsLoc, matrixLoc;
     private SurfaceTexture frames;
     private Edit recipe;
     private HandlerThread events;
@@ -210,6 +256,7 @@ final class ExportGL {
         int position = glGetAttribLocation(program, "aPosition");
         glEnableVertexAttribArray(position);
         glVertexAttribPointer(position, 2, GL_FLOAT, false, 0, vertices);
+        inkLoc = glGetUniformLocation(program,"inkMode");
         modeLoc = glGetUniformLocation(program, "mode");
         gridLoc = glGetUniformLocation(program, "grid");
         boundsLoc = glGetUniformLocation(program, "bounds");
@@ -224,6 +271,14 @@ final class ExportGL {
         glActiveTexture(GL_TEXTURE1);
         mark = texture(GL_TEXTURE_2D);
         Bitmap overlay = edit.overlay(w, h);
+        if(edit.pattern!=null){
+            PeriodicInk pattern=edit.pattern;
+            int[] pixels=new int[pattern.opacity.length];
+            for(int i=0;i<pixels.length;i++){
+                pixels[i]=0xff000000|((pattern.opacity[i]&255)<<16)|(pattern.light?0x00ff00:0);
+            }
+            overlay=Bitmap.createBitmap(pixels,pattern.width,pattern.height,Bitmap.Config.ARGB_8888);
+        }
         if (overlay == null) overlay = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
         try { GLUtils.texImage2D(GL_TEXTURE_2D, 0, overlay, 0); }
         finally { overlay.recycle(); }
@@ -270,6 +325,7 @@ final class ExportGL {
         frames.getTransformMatrix(surfaceMatrix);
         Matrix.multiplyMM(combined, 0, surfaceMatrix, 0, orientation, 0);
         glUniformMatrix4fv(matrixLoc, 1, false, combined, 0);
+        glUniform1i(inkLoc,recipe.pattern==null?0:recipe.pattern.visible(sourceUs/1000L)?2:1);
         glUniform1i(modeLoc, 0);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         if (!regions.isEmpty()) {
@@ -282,7 +338,7 @@ final class ExportGL {
                 if (r.mask.repair == 1) {
                     // Snap sample boundaries in the original, not the clipped or downscaled image.
                     RectF t = r.target;
-                    glUniform1i(modeLoc, 3);
+                    glUniform1i(modeLoc, r.mask.traceInk?5:3);
                     glUniform4f(boundsLoc, (float) Math.floor(t.left * r.sourceW),
                             (float) Math.floor(t.top * r.sourceH),
                             (float) Math.ceil(t.right * r.sourceW),
