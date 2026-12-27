@@ -41,7 +41,9 @@ final class ExportGL {
             "}\n";
 
     // uv is top-left based for both the user artwork and the full upright crop.
-    // Android bitmaps contain premultiplied color, including antialiased text.
+    // All source reads (including those outside the crop) go through the same
+    // transform. The four samples are from the current decoded frame only.
+    // The contribution of each axis is reduced if its two edges disagree.
     private static final String FRAGMENT =
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision highp float;\n" +
@@ -50,14 +52,61 @@ final class ExportGL {
             "uniform sampler2D mark;\n" +
             "uniform mat4 toTexture;\n" +
             "uniform vec4 crop;\n" +
+            "uniform vec2 imageSize;\n" +
+            "uniform vec4 bounds;\n" + // full upright source pixels
             "uniform vec2 grid;\n" +
             "uniform int mode;\n" +
+            "vec3 readRGB(vec2 p){\n" +
+            "  return texture2D(movie, (toTexture * vec4(p, 0.0, 1.0)).xy).rgb;\n" +
+            "}\n" +
+            "vec4 estimate(vec3 a, vec3 b, float da, float db, bool hasA, bool hasB){\n" +
+            "  if(hasA && hasB){\n" +
+            "    vec3 d = a - b;\n" +
+            "    return vec4(mix(a, b, da/(da+db)), 1.0/(da*db*(1.0+8.0*dot(d,d))));\n" +
+            "  }\n" +
+            "  if(hasA) return vec4(a, 0.35/(da*da));\n" +
+            "  if(hasB) return vec4(b, 0.35/(db*db));\n" +
+            "  return vec4(0.0);\n" +
+            "}\n" +
+            "vec3 stripRGB(vec2 position, vec2 stepPx){\n" +
+            "  vec2 p = position/imageSize;\n" +
+            "  vec3 mid = readRGB(p);\n" +
+            "  if(stepPx.x + stepPx.y < 0.5) return mid;\n" +
+            "  vec2 d = stepPx/imageSize;\n" +
+            "  vec3 nearPair = readRGB(p-d)+readRGB(p+d);\n" +
+            "  vec3 farPair = readRGB(p-2.0*d)+readRGB(p+2.0*d);\n" +
+            "  return (6.0*mid+4.0*nearPair+farPair)/16.0;\n" +
+            "}\n" +
+            "vec3 fillXY(vec2 p){\n" +
+            "  vec2 pos = clamp(p*imageSize, bounds.xy + 0.5, bounds.zw - 0.5);\n" +
+            "  vec2 lo = max(vec2(0.5), bounds.xy - 1.5);\n" +
+            "  vec2 hi = min(imageSize - 0.5, bounds.zw + 1.5);\n" +
+            "  vec2 da = max(vec2(1.0), pos-lo);\n" +
+            "  vec2 db = max(vec2(1.0), hi-pos);\n" +
+            "  vec2 size = bounds.zw-bounds.xy;\n" +
+            "  float radius = min(6.0,floor(min(size.x,size.y)/56.0+0.5));\n" +
+            "  vec2 margin = min(pos-bounds.xy-0.5,bounds.zw-0.5-pos);\n" +
+            "  vec2 stepPx = clamp(floor((margin+0.0001)*0.5),0.0,radius);\n" +
+            "  vec2 dx = vec2(stepPx.x,0.0), dy = vec2(0.0,stepPx.y);\n" +
+            "  vec4 x = estimate(stripRGB(vec2(lo.x,pos.y),dy), stripRGB(vec2(hi.x,pos.y),dy),\n" +
+            "                    da.x, db.x, bounds.x > 0.0, bounds.z < imageSize.x);\n" +
+            "  vec4 y = estimate(stripRGB(vec2(pos.x,lo.y),dx), stripRGB(vec2(pos.x,hi.y),dx),\n" +
+            "                    da.y, db.y, bounds.y > 0.0, bounds.w < imageSize.y);\n" +
+            "  float total = x.a + y.a;\n" +
+            "  if(total <= 0.0) return vec3(128.0/255.0);\n" +
+            "  return (x.rgb*x.a + y.rgb*y.a) / total;\n" +
+            "}\n" +
             "void main(){\n" +
             "  vec2 p = crop.xy + crop.zw * uv;\n" +
-            "  if(mode == 1) p = clamp((floor(p/grid) + vec2(0.5))*grid, 0.0, 1.0);\n" +
-            "  vec2 tex = (toTexture * vec4(p, 0.0, 1.0)).xy;\n" +
-            "  vec3 rgb = texture2D(movie, tex).rgb;\n" +
-            "  if(mode == 2) rgb = vec3(16.0, 17.0, 21.0) / 255.0;\n" +
+            "  vec3 rgb;\n" +
+            "  if(mode == 3) rgb = fillXY(p);\n" +
+            "  else if(mode == 2) rgb = vec3(16.0, 17.0, 21.0) / 255.0;\n" +
+            "  else {\n" +
+            "    if(mode == 1) p = clamp((floor(p/grid) + vec2(0.5))*grid, 0.0, 1.0);\n" +
+            "    if(mode == 4) p = clamp((p+grid)*imageSize, bounds.xy, bounds.zw)/imageSize;\n" +
+            "    rgb = readRGB(p);\n" +
+            "  }\n" +
+            // Android bitmaps contain premultiplied color, including antialiased text.
             "  vec4 layer = texture2D(mark, uv);\n" +
             "  gl_FragColor = vec4(layer.rgb + rgb * (1.0 - layer.a), 1.0);\n" +
             "}\n";
@@ -65,8 +114,9 @@ final class ExportGL {
     private EGLDisplay display = EGL_NO_DISPLAY;
     private EGLContext context = EGL_NO_CONTEXT;
     private EGLSurface output = EGL_NO_SURFACE;
-    private int program, movie, mark, modeLoc, gridLoc, matrixLoc;
+    private int program, movie, mark, modeLoc, gridLoc, boundsLoc, matrixLoc;
     private SurfaceTexture frames;
+    private Edit recipe;
     private HandlerThread events;
     private final Semaphore ready = new Semaphore(0);
     private final float[] surfaceMatrix = new float[16];
@@ -80,7 +130,8 @@ final class ExportGL {
         final Edit.Mask mask;
         final boolean moving;
         final float dx, dy, left, top, scaleX, scaleY;
-        final int width, height;
+        final int width, height, sourceW, sourceH;
+        final RectF target = new RectF();
         int x, y, w, h;
 
         Region(Edit.Mask m, Edit edit, int width, int height) {
@@ -88,6 +139,8 @@ final class ExportGL {
             moving = !m.keys.isEmpty();
             this.width = width;
             this.height = height;
+            sourceW = edit.width;
+            sourceH = edit.height;
             left = edit.crop.left;
             top = edit.crop.top;
             scaleX = width / edit.crop.width();
@@ -100,6 +153,7 @@ final class ExportGL {
 
         // Snap outward so the mask covers the entire selected rectangle.
         private void project(RectF r) {
+            target.set(r);
             int l = Math.max(0, (int) Math.floor((r.left - left) * scaleX));
             int t = Math.max(0, (int) Math.floor((r.top - top) * scaleY));
             int b = Math.min(height, (int) Math.ceil((r.bottom - top) * scaleY));
@@ -118,6 +172,7 @@ final class ExportGL {
     }
 
     void open(Surface encoder, int w, int h, int rawW, int rawH, int rotation, Edit edit) throws IOException {
+        recipe=edit;
         display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         int[] version = new int[2];
         if (display == EGL_NO_DISPLAY || !eglInitialize(display, version, 0, version, 1))
@@ -157,6 +212,8 @@ final class ExportGL {
         glVertexAttribPointer(position, 2, GL_FLOAT, false, 0, vertices);
         modeLoc = glGetUniformLocation(program, "mode");
         gridLoc = glGetUniformLocation(program, "grid");
+        boundsLoc = glGetUniformLocation(program, "bounds");
+        glUniform2f(glGetUniformLocation(program, "imageSize"), edit.width, edit.height);
         matrixLoc = glGetUniformLocation(program, "toTexture");
         RectF c = edit.crop;
         glUniform4f(glGetUniformLocation(program, "crop"), c.left, c.top, c.width(), c.height());
@@ -182,9 +239,9 @@ final class ExportGL {
         }, new Handler(events.getLooper()));
         decoderSurface = new Surface(frames);
         rotate(orientation, rotation);
-        // Write solid masks last. A mosaic over a solid region must never reveal it.
-        for (int i = 0; i <= 1; i++) for (Edit.Mask m : edit.masks) {
-            if (m.solid != (i == 1)) continue;
+        // Repairs first, then mosaics, then opaque redactions, independent of creation order.
+        for (int i = 0; i < 3; i++) for (Edit.Mask m : edit.masks) {
+            if (i != (m.repair != 0 ? 0 : m.solid ? 2 : 1)) continue;
             // Even a fully clipped mask can move into the crop on a later frame.
             regions.add(new Region(m, edit, w, h));
         }
@@ -222,8 +279,29 @@ final class ExportGL {
                 Region r = regions.get(i);
                 if (!r.visible(ms)) continue;
                 glScissor(r.x, r.y, r.w, r.h);
-                glUniform1i(modeLoc, r.mask.solid ? 2 : 1);
-                glUniform2f(gridLoc, r.dx, r.dy);
+                if (r.mask.repair == 1) {
+                    // Snap sample boundaries in the original, not the clipped or downscaled image.
+                    RectF t = r.target;
+                    glUniform1i(modeLoc, 3);
+                    glUniform4f(boundsLoc, (float) Math.floor(t.left * r.sourceW),
+                            (float) Math.floor(t.top * r.sourceH),
+                            (float) Math.ceil(t.right * r.sourceW),
+                            (float) Math.ceil(t.bottom * r.sourceH));
+                } else if (r.mask.repair == 2) {
+                    // grid now holds the normalized translation to the live clone source.
+                    // Clamp to its interior pixel centers to avoid sampling beyond the donor.
+                    if (recipe.donorRedacted(r.mask, ms)) throw new IOException(RepairCheck.PRIVATE_SAMPLE);
+                    RectF s = r.mask.sourceAt(ms);
+                    float xPad = Math.min(.5f, s.width() * r.sourceW * .5f);
+                    float yPad = Math.min(.5f, s.height() * r.sourceH * .5f);
+                    glUniform1i(modeLoc, 4);
+                    glUniform2f(gridLoc, s.left - r.target.left, s.top - r.target.top);
+                    glUniform4f(boundsLoc, s.left * r.sourceW + xPad, s.top * r.sourceH + yPad,
+                            s.right * r.sourceW - xPad, s.bottom * r.sourceH - yPad);
+                } else {
+                    glUniform1i(modeLoc, r.mask.solid ? 2 : 1);
+                    glUniform2f(gridLoc, r.dx, r.dy);
+                }
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             }
             glDisable(GL_SCISSOR_TEST);

@@ -19,7 +19,7 @@ final class Board extends FrameLayout implements TextureView.SurfaceTextureListe
     private float downX,downY,zoom=1,panX,panY,span,origZoom,focalX,focalY;
     private boolean moved,pinching,rendered;
     private long prevCapture;
-    private static final int MOVE=16, NEW=32, MARK=64;
+    private static final int MOVE=16, NEW=32, MARK=64, SOURCE=128;
     private static final int L=1,T=2,R=4,B=8;
     Board(Editor editor,Bitmap frame){
         super(editor.a);ed=editor;preview=original=frame;
@@ -68,20 +68,38 @@ final class Board extends FrameLayout implements TextureView.SurfaceTextureListe
         // The first draw creates the TextureView surface, even before the first frame.
         if(video!=null)super.dispatchDraw(c);
         if((video==null||!rendered)&&preview!=null)c.drawBitmap(preview,null,full,paint);
-        Photo.drawMasks(c,ed.video&&rendered?sample:preview,full,ed.e,ed.position);
+        Photo.drawMasks(c,ed.video&&rendered?sample:preview,full,
+                ed.beforeRepair!=null?ed.beforeRepair:ed.e,ed.position);
         ed.e.drawMark(c,crop);
         c.restore();
-        if(ed.previewing)return;
+        if(ed.previewing||ed.beforeRepair!=null)return;
         if(ed.mode==Editor.CROP){
             c.save();c.clipRect(full);c.clipOutRect(crop);c.drawColor(0x9d030910);c.restore();
             border(c,crop,true);
-        }else if(ed.mode==Editor.MASK&&!ed.playing){
+        }else if(ed.isRegionTool()&&!ed.playing){
             Edit.Mask m=ed.active();
             if(m!=null&&ed.position>=m.startMs&&ed.position<m.endMs){
                 RectF b=mapped(m.at(ed.position),new RectF());
+                if(m.repair==2)sourceOutline(c,mapped(m.sourceAt(ed.position),new RectF()),b);
                 if(RectF.intersects(b,shown))border(c,b,false);
             }
         }
+    }
+    private void sourceOutline(Canvas c,RectF src,RectF dest){
+        int save=c.save();c.clipRect(shown);
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);p.setColor(0x800b2123);p.setStrokeWidth(dp(this,3));
+        c.drawRect(src,p);
+        p.setStrokeWidth(dp(this,2));p.setColor(0xffffc252);
+        p.setPathEffect(new DashPathEffect(new float[]{dp(this,6),dp(this,3)},0));
+        c.drawRect(src,p);
+        if(!RectF.intersects(src,dest)){
+            p.setStrokeWidth(dp(this,1));
+            c.drawLine(src.centerX(),src.centerY(),dest.centerX(),dest.centerY(),p);
+        }
+        p.setPathEffect(null);p.setStrokeWidth(dp(this,2));
+        c.drawCircle(src.centerX(),src.centerY(),dp(this,5),p);
+        c.restoreToCount(save);
     }
     private void border(Canvas c,RectF b,boolean grid){
         Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -122,6 +140,7 @@ final class Board extends FrameLayout implements TextureView.SurfaceTextureListe
     @Override public boolean onTouchEvent(MotionEvent ev){
         float x=ev.getX(),y=ev.getY();int act=ev.getActionMasked();
         if(full.isEmpty())return false;
+        if(ed.beforeRepair!=null)return true;
         if(ed.previewing){
             if(act==MotionEvent.ACTION_UP){if(ed.video)ed.togglePlay();else ed.togglePreview();}
             return true;
@@ -131,17 +150,28 @@ final class Board extends FrameLayout implements TextureView.SurfaceTextureListe
             ed.pause();downX=x;downY=y;pinching=moved=false;gesture=0;
             if(ed.mode==Editor.CROP){
                 initial.set(ed.e.crop);gesture=hit(initial,x,y,true);
-            }else if(ed.mode==Editor.MASK){
+            }else if(ed.isRegionTool()){
                 int index=-1;
+                Edit.Mask current=ed.active();
+                if(!ed.forceNew&&current!=null&&current.repair==2&&ed.position>=current.startMs&&ed.position<current.endMs){
+                    RectF src=current.sourceAt(ed.position);
+                    RectF sampleBox=mapped(src,new RectF());
+                    RectF dest=mapped(current.at(ed.position),new RectF());
+                    // Let the user recover a clone source even when the boxes coincide.
+                    if(shown.contains(x,y)&&(Math.hypot(x-sampleBox.centerX(),y-sampleBox.centerY())<dp(this,9)||
+                            (sampleBox.contains(x,y)&&!dest.contains(x,y)))){
+                        gesture=SOURCE;initial.set(src);return true;
+                    }
+                }
                 for(int k=ed.e.masks.size()-1;k>=0;k--){
                     Edit.Mask m=ed.e.masks.get(k);
-                    if(ed.position<m.startMs||ed.position>=m.endMs)continue;
+                    if(!ed.accepts(m)||ed.position<m.startMs||ed.position>=m.endMs)continue;
                     RectF target=m.at(ed.position);
                     int t=hit(target,x,y,false);
                     if(t!=0&&!ed.forceNew){index=k;gesture=t;initial.set(target);break;}
                 }
                 if(index<0&&shown.contains(x,y))gesture=NEW;
-                if(index!=ed.selected)ed.select(index);
+                if(index>=0&&index!=ed.selected)ed.select(index);
             }else if(ed.mode==Editor.MARK&&ed.e.hasMark()&&crop.contains(x,y)){
                 gesture=MARK; initial.set(ed.e.markX,ed.e.markY,0,0);
             }
@@ -172,7 +202,12 @@ final class Board extends FrameLayout implements TextureView.SurfaceTextureListe
             getParent().requestDisallowInterceptTouchEvent(false);
             if(!moved&&gesture==MARK&&act==MotionEvent.ACTION_UP){ed.checkpoint();placeMark(x,y);}
             if(!moved&&ed.mode==Editor.TRIM&&act==MotionEvent.ACTION_UP)ed.togglePlay();
-            if(moved&&ed.mode==Editor.MASK){capture();ed.select(ed.selected);}
+            if(moved&&ed.isRegionTool()){
+                if(gesture==NEW&&ed.active()!=null&&ed.active().repair==2)suggest(ed.active());
+                else capture();
+                ed.select(ed.selected);
+            }
+            else if(!moved&&gesture==NEW&&act==MotionEvent.ACTION_UP)ed.select(-1);
             if(moved&&ed.mode==Editor.CROP)ed.panel();
             gesture=0;refresh();return true;
         }
@@ -181,11 +216,21 @@ final class Board extends FrameLayout implements TextureView.SurfaceTextureListe
             if(Math.hypot(x-downX,y-downY)<dp(this,3))return true;
             ed.checkpoint();moved=true;
             if(gesture==NEW){
-                Edit.Mask m=new Edit.Mask();m.solid=ed.solid;m.block=ed.block;
+                Edit.Mask m=new Edit.Mask();
+                m.repair=ed.mode==Editor.CLEAN?ed.repair:0;
+                m.solid=m.repair==0&&ed.solid;m.block=ed.block;
                 ed.e.masks.add(m);ed.selected=ed.e.masks.size()-1;ed.forceNew=false;
             }
         }
         if(gesture==MARK){placeMark(x,y);refresh();return true;}
+        if(gesture==SOURCE){
+            Edit.Mask m=ed.active();if(m==null)return true;
+            RectF dst=m.at(ed.position);
+            float sx=clamp(initial.left+(x-downX)/full.width(),0,1-dst.width());
+            float sy=clamp(initial.top+(y-downY)/full.height(),0,1-dst.height());
+            m.offsetX=sx-dst.left;m.offsetY=sy-dst.top;
+            invalidate();return true;
+        }
         RectF r;
         if(ed.mode==Editor.CROP)r=ed.e.crop;else if(ed.active()!=null)r=ed.active().editableAt(ed.position);else return true;
         float dx=(x-downX)/full.width(),dy=(y-downY)/full.height();
@@ -207,31 +252,44 @@ final class Board extends FrameLayout implements TextureView.SurfaceTextureListe
             if((gesture&T)!=0)r.top=clamp(initial.top+dy,0,initial.bottom-minY);
             if((gesture&B)!=0)r.bottom=clamp(initial.bottom+dy,initial.top+minY,1);
         }
-        if(gesture==NEW&&sample==null)capture();
+        if(gesture==NEW&&ed.active()!=null){
+            if(ed.active().repair==2)ed.active().suggestSource(ed.position,basis,ed.e.width,ed.e.height);
+            if(sample==null)capture();
+        }
         refresh();return true;
     }
     private void placeMark(float x,float y){
         ed.e.markX=clamp((x-crop.left)/crop.width(),0,1);
         ed.e.markY=clamp((y-crop.top)/crop.height(),0,1);
     }
+    void suggest(Edit.Mask m){
+        capture();
+        SampleFinder.suggest(ed.video&&rendered?sample:preview,ed.e,m,ed.position);
+    }
     void capture(){
         if(video==null||!rendered||!video.isAvailable())return;
-        boolean needed=false;
-        for(Edit.Mask m:ed.e.masks)if(!m.solid){needed=true;break;}
-        if(!needed)return;
-        if(sample==null){
-            float f=240f/Math.max(ed.e.width,ed.e.height);
-            sample=Bitmap.createBitmap(Math.max(1,(int)(ed.e.width*f)),Math.max(1,(int)(ed.e.height*f)),Bitmap.Config.ARGB_8888);
+        int edge=0;
+        for(Edit.Mask m:ed.e.masks){
+            if(m.repair!=0){edge=ed.playing?640:1080;break;}
+            if(!m.solid)edge=280;
         }
-        try{video.getBitmap(sample);prevCapture=SystemClock.uptimeMillis();}catch(RuntimeException ex){sample=null;}
+        if(edge==0){sample=null;return;}
+        try{
+            float f=Math.min(1f,(float)edge/Math.max(ed.e.width,ed.e.height));
+            int w=Math.max(1,Math.round(ed.e.width*f)),h=Math.max(1,Math.round(ed.e.height*f));
+            if(sample==null||w!=sample.getWidth()||h!=sample.getHeight())
+                sample=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            sample=video.getBitmap(sample);prevCapture=SystemClock.uptimeMillis();
+        }catch(RuntimeException|OutOfMemoryError ex){sample=null;}
     }
+    void stop(){removeCallbacks(snapshot);sample=null;}
     private final Runnable snapshot=()->{capture();invalidate();};
     @Override public void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h){ed.surface(s);}
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){rendered=false;ed.surface(null);return true;}
     @Override public void onSurfaceTextureUpdated(SurfaceTexture s){
         rendered=true;
-        if(!ed.playing||SystemClock.uptimeMillis()-prevCapture>65){
+        if(!ed.playing||SystemClock.uptimeMillis()-prevCapture>32){
             removeCallbacks(snapshot);post(snapshot);
         }
         invalidate();

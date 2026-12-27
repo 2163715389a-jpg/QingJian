@@ -140,10 +140,11 @@ final class VideoExport {
         report(100);
     }
 
-    /** Preserve the crop's aspect ratio, obey hardware alignment, never exceed 1080p/30 fps. */
+    /** Preserve the crop's aspect ratio, obey hardware alignment, respect the selected output size. */
     private MediaFormat chooseFormat(int fps) throws IOException {
         double w = edit.width * edit.crop.width(), h = edit.height * edit.crop.height();
-        double maximum = Math.min(1920.0 / Math.max(w, h), 1080.0 / Math.min(w, h));
+        int wide = edit.compact ? 1280 : 1920, narrow = edit.compact ? 720 : 1080;
+        double maximum = Math.min((double)wide / Math.max(w, h), (double)narrow / Math.min(w, h));
         if (Math.min(w, h) <= 0) throw new IOException("请重新选择裁剪范围");
         for (MediaCodecInfo ci : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
             if (!ci.isEncoder()) continue;
@@ -157,12 +158,12 @@ final class VideoExport {
             double scale = Math.min(maximum, Math.max(1.0, minScale));
             int ow = (int) Math.round(w * scale / aw) * aw;
             int oh = (int) Math.round(h * scale / ah) * ah;
-            if (ow > (w >= h ? 1920 : 1080)) ow -= aw;
-            if (oh > (h > w ? 1920 : 1080)) oh -= ah;
+            if (ow > (w >= h ? wide : narrow)) ow -= aw;
+            if (oh > (h > w ? wide : narrow)) oh -= ah;
             if (!vc.isSizeSupported(ow, oh)) continue;
             MediaFormat fmt = MediaFormat.createVideoFormat(AVC, ow, oh);
             fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            int bits = (int) (ow * oh * Math.max(15, fps) * 0.18);
+            int bits = (int) (ow * oh * Math.max(15, fps) * (edit.compact ? 0.12 : 0.18));
             fmt.setInteger(MediaFormat.KEY_BIT_RATE, vc.getBitrateRange().clamp(Math.max(700000, bits)));
             fmt.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);

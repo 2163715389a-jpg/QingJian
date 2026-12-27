@@ -85,6 +85,33 @@ public class MainActivity extends Activity {
             load(Uri.fromFile(sample),false,Editor.MASK);
         }catch(Exception ex){toast(this,"样图读取失败，请从相册导入");}
     }
+    void repairSample(){
+        if(loading||saving)return;
+        loading=true;waitDialog("正在准备练习图");
+        io.execute(()->{
+            File sample=new File(getCacheDir(),"coast_practice.png");
+            try{
+                if(!sample.isFile()||sample.length()<1000){
+                    BitmapFactory.Options opts=new BitmapFactory.Options();opts.inMutable=true;
+                    Bitmap bmp;
+                    try(InputStream in=getAssets().open("coast.png")){
+                        bmp=BitmapFactory.decodeStream(in,null,opts);
+                    }
+                    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(sample))){
+                        // Burn real pixels into a local copy. The editor only sees this flattened PNG.
+                        Canvas c=new Canvas(bmp);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+                        p.setTextSize(bmp.getWidth()*.036f);p.setFakeBoldText(true);
+                        p.setColor(0xe6ffffff);p.setShadowLayer(3,1,2,0x990b2936);
+                        c.drawText("轻剪 · 样图",bmp.getWidth()*.045f,bmp.getHeight()*.153f,p);
+                        if(!bmp.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException();
+                    }finally{bmp.recycle();}
+                }
+                ui(()->{loading=false;hideBusy();load(Uri.fromFile(sample),false,Editor.CLEAN);});
+            }catch(Exception|OutOfMemoryError ex){
+                sample.delete();ui(()->{loading=false;hideBusy();toast(this,"练习图打开失败，请从相册选择素材");});
+            }
+        });
+    }
     void pick(String type,int mode){pendingMode=mode;choose(type,MEDIA);}
     void logo(){if(editor!=null)editor.pause();choose("image/*",LOGO);}
     private void choose(String type,int code){
@@ -176,19 +203,41 @@ public class MainActivity extends Activity {
     }
     void prepareExport(Editor ed){
         ed.pause();
+        if(!validRepair(ed,false))return;
         if(ed.video){
-            String info=precise(ed.e.startMs)+" – "+precise(ed.e.endMs)+"\nMP4  ·  H.264  ·  最高 1080p / 30 帧\n"+(ed.e.mute?"已静音":"如有原声，保留 AAC 音轨");
-            if(!ed.e.masks.isEmpty())info+="\n\n请预览整个片段，检查遮挡位置和时段，尤其是移动目标。";
-            new AlertDialog.Builder(this).setTitle("导出视频").setMessage(info)
-                .setNegativeButton("返回检查",null).setPositiveButton("保存到相册",(d,k)->save(ed,false)).show();
+            String info=precise(ed.e.startMs)+" – "+precise(ed.e.endMs)+"\nMP4  ·  H.264  ·  最高 30 帧\n"+(ed.e.mute?"已静音":"如有原声，保留 AAC 音轨");
+            if(!ed.e.masks.isEmpty())info+="\n\n请预览整个片段，确认选框位置和时段。";
+            LinearLayout body=col(this);pad(body,23,14,22,0);
+            add(body,txt(this,info,14,SUB,false),MATCH,WRAP);
+            CheckBox compact=add(body,new CheckBox(this),MATCH,50);compact.setText("节省空间，最高 720p");
+            compact.setChecked(prefs().getBoolean("compact",false));
+            add(body,txt(this,"默认最高 1080p，小尺寸视频保留原分辨率。",12,SUB,false),MATCH,WRAP);
+            new AlertDialog.Builder(this).setTitle("导出视频").setView(body)
+                .setNegativeButton("返回检查",null).setPositiveButton("保存到相册",(d,k)->{
+                    prefs().edit().putBoolean("compact",compact.isChecked()).apply();
+                    save(ed,false,false,compact.isChecked());
+                }).show();
         }else{
-            new AlertDialog.Builder(this).setTitle("将图片保存到相册").setItems(new String[]{"JPG  ·  高清，白色底图","PNG  ·  保留透明背景"},(d,i)->save(ed,i==1))
+            new AlertDialog.Builder(this).setTitle("将图片保存到相册").setItems(new String[]{"JPG  ·  高清，白色底图","PNG  ·  保留透明背景"},(d,i)->save(ed,i==1,false,false))
                 .setNegativeButton("取消",null).show();
         }
     }
-    private void save(Editor ed,boolean png){
+    private boolean validRepair(Editor ed,boolean frame){
+        String message=RepairCheck.check(ed.e,frame?ed.position:ed.e.startMs,frame?ed.position+1:ed.e.endMs);
+        if(message==null)return true;
+        error("请调整去水印区域",message);return false;
+    }
+    void saveFrame(Editor ed){
+        ed.pause();
+        if(!validRepair(ed,true))return;
+        new AlertDialog.Builder(this).setTitle("保存当前帧")
+            .setMessage("将最接近 "+precise(ed.position)+" 的画面保存为 PNG，包含当前编辑效果。视频可继续编辑。")
+            .setNegativeButton("取消",null).setPositiveButton("保存到相册",(d,k)->save(ed,true,true,false)).show();
+    }
+    private void save(Editor ed,boolean png,boolean frame,boolean compact){
         if(saving)return; saving=true; cancelJob=false;
-        final boolean video=ed.video; final Edit copy=ed.e.copy();
+        final boolean video=ed.video&&!frame; final Edit copy=ed.e.copy();
+        final long snapshotMs=ed.position;copy.compact=compact;
         final String ext=video?".mp4":png?".png":".jpg";
         ed.suspendPlayer();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -206,7 +255,8 @@ public class MainActivity extends Activity {
                 if(video)VideoExport.run(this,ed.uri,f,copy,new VideoExport.Listener(){
                     public boolean cancelled(){return cancelJob;}
                     public void progress(int p){ui(()->{if(!cancelJob){bar.setProgress(p);title.setText(p>=100?"正在保存到相册":"正在导出视频  "+p+"%");}});}
-                });else Photo.export(this,ed.uri,copy,f,png);
+                });else if(frame)Photo.exportFrame(this,ed.uri,copy,f,snapshotMs);
+                else Photo.export(this,ed.uri,copy,f,png);
                 if(cancelJob)throw new CancellationException();
                 String filename="QJ_"+new java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+ext;
                 Uri saved=publish(f,filename,video,png);
@@ -215,7 +265,13 @@ public class MainActivity extends Activity {
                 for(int j=0;j<Math.min(12,all.length);j++)list.append(all[j]).append('\n');
                 prefs().edit().putString("items",list.toString()).apply();
                 ui(()->{
-                    done(ed);ed.saved();
+                    done(ed);
+                    if(frame){
+                        new AlertDialog.Builder(this).setTitle("已保存当前帧").setMessage("Pictures/轻剪/"+filename)
+                            .setPositiveButton("继续编辑",null).setNeutralButton("查看图片",(d,k)->open(saved,false,false)).show();
+                        return;
+                    }
+                    ed.saved();
                     new AlertDialog.Builder(this).setTitle("已保存到相册").setMessage((video?"Movies":"Pictures")+"/轻剪/"+filename)
                         .setPositiveButton("完成",(d,k)->home()).setNeutralButton("查看",(d,k)->open(saved,video,false))
                         .setNegativeButton("继续编辑",null).show();
@@ -231,7 +287,7 @@ public class MainActivity extends Activity {
     }
     private void done(Editor ed){
         saving=false;hideBusy();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(editor==ed)ed.resumePlayer();
+        if(editor==ed&&ed.video)ed.resumePlayer();
     }
     private Uri publish(File f,String name,boolean video,boolean png)throws IOException{
         if(f.length()==0)throw new IOException("导出的文件为空，请重新选择素材");

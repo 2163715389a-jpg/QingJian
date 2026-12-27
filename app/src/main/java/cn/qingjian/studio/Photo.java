@@ -11,7 +11,9 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
 import android.util.Size;
 
 import java.io.BufferedOutputStream;
@@ -122,6 +124,7 @@ final class Photo {
 
     private static final class Masks {
         final Grid[] grids = new Grid[6];
+        final Repair repair = new Repair();
         final Paint paint = new Paint(0);
         final RectF box = new RectF();
         final RectF scaled = new RectF();
@@ -145,17 +148,26 @@ final class Photo {
     private static final ThreadLocal<Masks> CACHE = ThreadLocal.withInitial(Masks::new);
 
     static void drawMasks(Canvas c, Bitmap src, RectF full, Edit e, long timeMs) {
+        drawMasks(c, src, full, e, timeMs, false);
+    }
+
+    private static void drawMasks(Canvas c, Bitmap src, RectF full, Edit e, long timeMs, boolean exporting) {
         if (e.masks.isEmpty() || full.isEmpty()) return;
         Masks tmp = CACHE.get();
+        int fills = 0;
+        for (Edit.Mask m : e.masks)
+            if (m.repair == 1 && timeMs >= m.startMs && timeMs < m.endMs) fills++;
+        tmp.repair.beginFrame(exporting ? Math.min(1, fills) : fills);
         float w = e.width > 0 ? e.width : full.width();
         float h = e.height > 0 ? e.height : full.height();
         boolean canSample = src != null && !src.isRecycled() && src.getConfig() != Bitmap.Config.HARDWARE;
         int outer = c.save();
         c.clipRect(full);
-        // A solid redaction must not be overwritten by a later mosaic.
-        for (int pass = 0; pass < 2; pass++) {
+        // Repairs are beneath both kinds of redaction, regardless of edit order.
+        for (int pass = 0; pass < 3; pass++) {
             for (Edit.Mask m : e.masks) {
-                if (m.solid != (pass == 1) || timeMs < m.startMs || timeMs >= m.endMs ||
+                int layer = m.repair != 0 ? 0 : m.solid ? 2 : 1;
+                if (layer != pass || timeMs < m.startMs || timeMs >= m.endMs ||
                         (m.keys.isEmpty() && m.rect.isEmpty())) continue;
                 RectF r = m.at(timeMs);
                 tmp.box.set((float) Math.floor(full.left + r.left * full.width()),
@@ -163,6 +175,11 @@ final class Photo {
                         (float) Math.ceil(full.left + r.right * full.width()),
                         (float) Math.ceil(full.top + r.bottom * full.height()));
                 if (!RectF.intersects(tmp.box, full)) continue;
+                if (m.repair != 0) {
+                    if(e.donorRedacted(m,timeMs)) c.drawRect(tmp.box,tmp.paint);
+                    else if (canSample) tmp.repair.draw(c, src, tmp.box, r, m, timeMs, exporting);
+                    continue;
+                }
                 if (m.solid || !canSample) {
                     c.drawRect(tmp.box, tmp.paint);
                     continue;
@@ -187,10 +204,21 @@ final class Photo {
     }
 
     static void export(Context ctx, Uri uri, Edit e, File file, boolean png) throws IOException {
+        save(ctx, uri, e, file, png, -1);
+    }
+
+    static void exportFrame(Context ctx, Uri uri, Edit e, File file, long ms) throws IOException {
+        // All masks, including animated ones, use the original movie timeline.
+        long time = Math.max(0, ms);
+        save(ctx, uri, e, file, true, time);
+    }
+
+    private static void save(Context ctx, Uri uri, Edit e, File file, boolean png, long frameMs)
+            throws IOException {
         long limit = pixelLimit();
         for (int attempt = 0; ; attempt++) {
             try {
-                render(ctx, uri, e, file, png, limit);
+                render(ctx, uri, e, file, png, limit, frameMs);
                 return;
             } catch (OutOfMemoryError ex) {
                 if (attempt >= 2 || limit < 900_000L)
@@ -202,12 +230,63 @@ final class Photo {
         }
     }
 
-    private static void render(Context ctx, Uri uri, Edit e, File file, boolean png, long limit)
+    private static Bitmap readFrame(Context ctx, Uri uri, Edit e, long ms, long limit)
+            throws IOException {
+        if (e.width <= 0 || e.height <= 0) throw new IOException("没有读到视频尺寸");
+        int size = Math.max(e.width, e.height);
+        double scale = Math.min(1, Math.sqrt(limit / ((double) e.width * e.height)));
+        int edge = Math.max(1, Math.min(3840, (int) (size * scale)));
+        Bitmap result;
+        int rotation = 0;
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(ctx, uri);
+            String degrees = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            if (degrees != null) {
+                try { rotation = Integer.parseInt(degrees); }
+                catch (NumberFormatException ignored) { }
+            }
+            // A square bounding box keeps portrait material at the expected
+            // resolution whether scaling happens before or after rotation.
+            int option = MediaMetadataRetriever.OPTION_CLOSEST;
+            if (Build.VERSION.SDK_INT >= 30) {
+                MediaMetadataRetriever.BitmapParams params = new MediaMetadataRetriever.BitmapParams();
+                params.setPreferredConfig(Bitmap.Config.ARGB_8888);
+                result = retriever.getScaledFrameAtTime(ms * 1000L, option, edge, edge, params);
+            } else {
+                result = retriever.getScaledFrameAtTime(ms * 1000L, option, edge, edge);
+            }
+        } finally {
+            retriever.release();
+        }
+        if (result == null) throw new IOException("读取当前帧失败，请移动进度条后重试");
+        // The retriever normally returns an upright bitmap. Some decoders
+        // return the original landscape dimensions for a 90° portrait clip.
+        int w = result.getWidth(), h = result.getHeight();
+        if (rotation % 180 != 0 && e.width != e.height && w != h &&
+                (w > h) != (e.width > e.height)) {
+            Bitmap upright = rotate(result, rotation / 90);
+            if (upright != result) result.recycle();
+            result = upright;
+        }
+        w = result.getWidth();
+        h = result.getHeight();
+        if (Math.max(w, h) > edge) {
+            float f = edge / (float) Math.max(w, h);
+            Bitmap small = Bitmap.createScaledBitmap(result, Math.max(1, Math.round(w * f)),
+                    Math.max(1, Math.round(h * f)), true);
+            if (small != result) result.recycle();
+            result = small;
+        }
+        return result;
+    }
+
+    private static void render(Context ctx, Uri uri, Edit e, File file, boolean png, long limit, long frameMs)
             throws IOException {
         RectF crop = new RectF(e.crop);
         if (crop.isEmpty() || !crop.intersect(0, 0, 1, 1))
             throw new IOException("请重新选择裁剪区域");
-        Bitmap src = decode(ctx, uri, 6000, limit);
+        Bitmap src = frameMs < 0 ? decode(ctx, uri, 6000, limit) : readFrame(ctx, uri, e, frameMs, limit);
         Bitmap out = null;
         try {
             Bitmap upright = rotate(src, e.turns);
@@ -217,13 +296,13 @@ final class Photo {
             int outH = Math.max(1, Math.round(crop.height() * src.getHeight()));
             out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(out);
-            if (!png) c.drawColor(Color.WHITE);
             float w = outW / crop.width(), h = outH / crop.height();
             RectF full = new RectF(-crop.left * w, -crop.top * h,
                     (1f - crop.left) * w, (1f - crop.top) * h);
             c.drawBitmap(src, null, full, new Paint(Paint.FILTER_BITMAP_FLAG));
-            drawMasks(c, src, full, e, 0);
+            drawMasks(c, src, full, e, Math.max(0, frameMs), true);
             e.drawMark(c, new RectF(0, 0, outW, outH));
+            if (!png) c.drawColor(Color.WHITE, android.graphics.PorterDuff.Mode.DST_OVER);
             src.recycle();
             src = null;
             try (OutputStream stream = new BufferedOutputStream(new FileOutputStream(file))) {

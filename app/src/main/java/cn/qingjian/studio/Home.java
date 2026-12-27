@@ -44,10 +44,14 @@ final class Home extends ScrollView {
         entry(entries,true,"图片编辑",R.drawable.i_photo,PRIMARY);
         spacer(entries,12);entry(entries,false,"视频剪辑",R.drawable.i_film,INK);
         spacer(page,26);
-        add(page,txt(a,"常用工具",18,INK,true),MATCH,30);
+        LinearLayout quickTitle=add(page,row(a),MATCH,34);
+        add(quickTitle,txt(a,"常用工具",18,INK,true),0,30,1);
+        TextView demoBtn=add(quickTitle,line(a,"试试去水印",13,PRIMARY,true),WRAP,34);
+        pad(demoBtn,13,0,13,0);click(demoBtn,MINT,17,v->a.repairSample());
         spacer(page,10);
         LinearLayout quick=add(page,row(a),MATCH,94);
         quick.setBackground(bg(quick,WHITE,20));pad(quick,4,0,4,0);
+        tool(quick,"去水印",R.drawable.i_clean,0xffbc502b,0xffffece1,Editor.CLEAN);
         tool(quick,"打码",R.drawable.i_mosaic,0xff047d70,0xffe0f7ef,Editor.MASK);
         tool(quick,"加水印",R.drawable.i_stamp,0xff3168b4,0xffe5f1ff,Editor.MARK);
         tool(quick,"裁剪",R.drawable.i_crop,0xffb97022,0xfffff1d7,Editor.CROP);
@@ -107,11 +111,13 @@ final class Home extends ScrollView {
         LinearLayout box=add(r,col(a),0,MATCH,1);box.setGravity(Gravity.CENTER);
         click(box,0,15,v->a.pick(mode==Editor.TRIM?"video/*":"*/*",mode));
         ImageView i=add(box,icon(a,res,tint,24,null),44,44);i.setBackground(bg(i,pastel,14));
-        spacer(box,6);add(box,line(a,label,13,INK,false),WRAP,WRAP);
+        spacer(box,6);TextView name=add(box,line(a,label,13,INK,false),MATCH,21);
+        name.setGravity(Gravity.CENTER);
+        name.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
     }
     void help(){
         new AlertDialog.Builder(a).setTitle("轻剪  ·  使用说明")
-        .setMessage("导入\n选择一张图片或一段视频，也能从相册分享给轻剪。点首页样图即可练习。\n\n打码\n在画面上拖出矩形，可添加多处。点选后能拖动位置或拉动四角。视频可为每个框设置时段。「移动打码」先记录起点，再拖动进度条并调整框的位置，两个位置之间会自动补间。可点顶部的眼睛预览。遮挡敏感信息建议选「黑块」，导出后逐段检查。\n\n水印\n可输入文字或选择图片。单个水印可在画面上拖动，点「平铺」可铺满画面。\n\n剪辑\n拖动裁剪框边角改变范围。视频时间轴两端控制保留区间，中间用于定位，可关闭原声。\n\n导出\n在前台完成导出。图片保存到 Pictures/轻剪，视频保存到 Movies/轻剪。退出编辑不会保存草稿。\n\n轻剪 1.0  ·  本地离线版")
+        .setMessage("导入\n选择一张图片或一段视频，也能从相册分享给轻剪。点「试试去水印」即可练习。\n\n去水印\n选图片或视频后，双指放大，拖框圈住水印和阴影。平整背景用「自然填充」，有纹理时用「仿制取样」，把橙色虚线框移到干净区域，避开隐私信息。按住对比查看修复前的画面。边角标志也可直接裁掉。\n\n移动水印\n先框选，再点「移动去印」记录起点。拖动进度条或点时间数字精确定位，再调整选框。菱形标出关键帧，选框在两个位置之间匀速移动。跳变位置请分时段添加多个框。\n\n请仅处理有权修改的素材。填充只估算遮挡内容，无法还原全部细节。\n\n打码\n在画面上拖出矩形，可添加多处。点选后能拖动位置或拉动四角。视频可为每个框设置时段。「移动打码」先记录起点，再拖动进度条并调整框的位置，两个位置之间会自动补间。可点顶部的眼睛预览。遮挡敏感信息建议选「黑块」，导出后逐段检查。\n\n水印\n可输入文字或选择图片。单个水印可在画面上拖动，点「平铺」可铺满画面。\n\n剪辑\n拖动裁剪框边角改变范围。视频时间轴两端控制保留区间，中间用于定位。可关闭原声，点「保存当前帧」可单独导出一张带编辑效果的 PNG。\n\n导出\n在前台完成导出。图片保存到 Pictures/轻剪，视频保存到 Movies/轻剪。退出编辑不会保存草稿。\n\n轻剪 1.1  ·  本地离线版")
         .setPositiveButton("知道了",null).show();
     }
 }

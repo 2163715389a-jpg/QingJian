@@ -21,11 +21,39 @@ final class Edit {
     RectF crop = new RectF(0, 0, 1, 1);
     ArrayList<Mask> masks = new ArrayList<>();
     long startMs, endMs = Long.MAX_VALUE;
-    boolean mute;
+    boolean mute, compact;
 
     static final class Mask {
         RectF rect = new RectF();
         boolean solid;
+        // 0 = privacy mask, 1 = directional fill, 2 = displaced source patch.
+        int repair;
+        float offsetX, offsetY;
+
+        RectF sourceAt(long ms) {
+            RectF r = new RectF(at(ms));
+            r.offset(Math.max(-r.left, Math.min(1 - r.right, offsetX)),
+                     Math.max(-r.top, Math.min(1 - r.bottom, offsetY)));
+            return r;
+        }
+
+        // Prefer the closest unobstructed side inside the current viewport.
+        void suggestSource(long ms, RectF view, int width, int height) {
+            RectF r = at(ms);
+            float gapX = Math.max(3f / width, .006f), gapY = Math.max(3f / height, .006f);
+            float dx = r.width()+gapX, dy = r.height()+gapY;
+            float[] xs = {0, 0, -dx, dx}, ys = {-dy, dy, 0, 0};
+            double best = Double.POSITIVE_INFINITY;
+            for (int i=0;i<4;i++) {
+                float x = Math.max(Math.min(0,view.left-r.left),Math.min(Math.max(0,view.right-r.right),xs[i]));
+                float y = Math.max(Math.min(0,view.top-r.top),Math.min(Math.max(0,view.bottom-r.bottom),ys[i]));
+                double overlap = Math.max(0,1-Math.abs(x)/Math.max(.000001f,r.width()))
+                        * Math.max(0,1-Math.abs(y)/Math.max(.000001f,r.height()));
+                double score = overlap * 100000 + Math.hypot(width * x,height * y)
+                        + ((x!=xs[i]||y!=ys[i]) ? 50 : 0);
+                if (score<best) { best=score; offsetX=x; offsetY=y; }
+            }
+        }
         float block = .032f;
         long startMs, endMs = Long.MAX_VALUE;
 
@@ -57,11 +85,26 @@ final class Edit {
             for (Map.Entry<Long, RectF> k : keys.entrySet())
                 m.keys.put(k.getKey(), new RectF(k.getValue()));
             m.solid = solid;
+            m.repair = repair;
+            m.offsetX = offsetX;
+            m.offsetY = offsetY;
             m.block = block;
             m.startMs = startMs;
             m.endMs = endMs;
             return m;
         }
+    }
+
+    // Clone pixels come from the unedited input. A later redaction on a
+    // different part of the frame must not expose its contents via a clone.
+    boolean donorRedacted(Mask clone, long ms) {
+        if (clone.repair!=2) return false;
+        RectF source=clone.sourceAt(ms);
+        source.inset(-1f/Math.max(1,width), -1f/Math.max(1,height));
+        for (Mask m:masks)
+            if (m.repair==0 && ms>=m.startMs && ms<m.endMs && RectF.intersects(m.at(ms),source))
+                return true;
+        return false;
     }
 
     String text = "";
@@ -80,6 +123,7 @@ final class Edit {
         e.startMs = startMs;
         e.endMs = endMs;
         e.mute = mute;
+        e.compact = compact;
         e.text = text;
         // Logos are read-only. Undo states and exports can safely share one.
         e.logo = logo;
