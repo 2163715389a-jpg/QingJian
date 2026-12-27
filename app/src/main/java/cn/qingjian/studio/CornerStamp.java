@@ -169,6 +169,39 @@ final class CornerStamp {
                     len>2.8f*d || size<d*.36f || size>d*.71f))continue;
             int pad=Math.max(1,Math.round(d*.030f));
             int x1=l+low,x2=l+high;
+            // Isolated highlights (for instance, a thread in fabric) can
+            // join the permissive scan and make its box too tall or wide.
+            // Refit to the bright band only if there is evidence of spill.
+            boolean overflow=(right?x2-edge:edge-x1)>.18f*d;
+            if(len>2.6f*d && (overflow||size>.65f*d||len>5.15f*d) && Math.abs(anchor-edge)<.40f*d){
+                int stop=top,nRows=0,first=len,last=0;
+                int light=d>=26?234:221;
+                int[] cores=new int[len];
+                for(int y=top;y<bottom;y++){
+                    int n=0;
+                    for(int j=low;j<high;j++)if(signal[(y-t)*rw+j]!=0&&
+                            luma(px[y*w+l+j])>=light)n++;
+                    if(n<Math.max(3,Math.round(len*.04f)))continue;
+                    stop=y+1;nRows++;
+                    // Use upper and central strokes to avoid including
+                    // reflective lines beyond the baseline.
+                    if(y>=top+.37f*d)continue;
+                    for(int j=low;j<high;j++)if(signal[(y-t)*rw+j]!=0&&
+                            luma(px[y*w+l+j])>=light-18)cores[j-low]++;
+                }
+                for(int j=0;j<len;j++)if(cores[j]>=2){
+                    first=Math.min(first,j);last=j+1;
+                }
+                int aligned=right?x1+last:x1+first;
+                if(nRows>.24f*d&&last-first>.56f*len&&Math.abs(aligned-edge)<.41f*d){
+                    if(size>.65f*d&&bottom-stop>.08f*d&&stop-top>.39f*d)bottom=stop;
+                    if(right&&first>.30f*d)x1+=first;
+                    if(!right&&len-last>.30f*d)x2=x1+last;
+                    if(overflow){
+                        if(right)x2=Math.max(edge,aligned);else x1=Math.min(edge,aligned);
+                    }
+                }
+            }
             if(right&&Math.abs(x2-edge)<d*.20f)x2=edge;
             if(!right&&Math.abs(x1-edge)<d*.20f)x1=edge;
             return new int[]{Math.max(0,x1-pad),Math.max(0,top-pad),

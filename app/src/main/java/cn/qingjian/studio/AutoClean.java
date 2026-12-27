@@ -84,7 +84,9 @@ final class AutoClean {
             if (!(hit.score >= .72f)) continue;
             // The account line and logo will be reconstructed together.
             // Do not run a second fill on the isolated nickname afterwards.
-            if (edit.corner != null && edit.corner.overlaps(hit)) continue;
+            // On an image with a verified two-part corner signature, low-confidence
+            // secondary hits are often material grain or lettering on the object.
+            if (edit.corner != null && (edit.corner.overlaps(hit) || hit.score < .88f)) continue;
             RectF rect = new RectF(hit.left/(float)dw, hit.top/(float)dh,
                     hit.right/(float)dw, hit.bottom/(float)dh);
             if (!rect.intersect(0,0,1,1)) continue;

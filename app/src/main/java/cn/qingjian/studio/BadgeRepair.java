@@ -11,8 +11,10 @@ final class BadgeRepair {
         int limit=h-1;
         if(line!=null&&line.length>=4&&badge!=null&&badge.length>=4&&line[1]>badge[3])
             limit=Math.min(limit,(line[1]+badge[3]-1)/2);
-        if(!EdgeFill.apply(px,w,h,badge,limit))bridge(px,w,h,badge,false,limit);
-        if(!TextFill.apply(px,w,h,line))bridge(px,w,h,line,true,h-1);
+        if(!EdgeFill.apply(px,w,h,badge,limit) && !RimFill.apply(px,w,h,badge,limit))
+            bridge(px,w,h,badge,false,limit);
+        if(!WeaveFill.apply(px,w,h,line) && !TextFill.apply(px,w,h,line))
+            bridge(px,w,h,line,true,h-1);
     }
     private static int clamp(int x,int hi) {return x<0?0:x>hi?hi:x;}
     private static int rgb(int c,int s){return (c>>>s)&255;}
