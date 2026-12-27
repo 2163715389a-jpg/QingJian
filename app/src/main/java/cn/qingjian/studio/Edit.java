@@ -23,6 +23,11 @@ final class Edit {
     long startMs, endMs = Long.MAX_VALUE;
     boolean mute, compact, automatic;
     PeriodicInk pattern;
+    CornerStamp corner;
+
+    boolean hasRepairs() {
+        return corner!=null || pattern!=null || !masks.isEmpty();
+    }
 
     static final class Mask {
         RectF rect = new RectF();
@@ -126,6 +131,7 @@ final class Edit {
         e.mute = mute;
         e.automatic = automatic;
         e.pattern = pattern;
+        e.corner = corner;
         e.compact = compact;
         e.text = text;
         // Logos are read-only. Undo states and exports can safely share one.

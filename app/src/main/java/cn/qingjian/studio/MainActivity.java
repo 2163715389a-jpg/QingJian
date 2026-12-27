@@ -404,7 +404,7 @@ public class MainActivity extends Activity {
                 if(video)ui(()->{if(!cancelJob)title.setText("正在定位视频水印");});
                 Edit job=AutoClean.analyze(this,source,video,scan);
                 AutoClean.check(scan);
-                if(job.pattern==null&&job.masks.isEmpty()){
+                if(!job.hasRepairs()){
                     ui(()->{
                         done(null);
                         if(cancelJob){toast(this,"已取消处理");return;}
@@ -417,7 +417,7 @@ public class MainActivity extends Activity {
                 }
                 ui(()->{
                     if(!cancelJob){
-                        title.setText(job.pattern!=null?"正在修复平铺水印":video?"正在修复视频":"正在修复图片");
+                        title.setText(job.corner!=null?"正在修复角标和账号文字":job.pattern!=null?"正在修复平铺水印":video?"正在修复视频":"正在修复图片");
                         hint.setText(video?"自动跟随水印位置。请保持轻剪在前台。":"正在用周围的画面填补水印，原图会保留。");
                     }
                 });

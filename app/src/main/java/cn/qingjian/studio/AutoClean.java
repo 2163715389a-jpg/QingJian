@@ -72,15 +72,19 @@ final class AutoClean {
         } finally {
             if (small != bitmap) small.recycle();
         }
+        edit.corner = CornerStamp.find(data,dw,dh);
         edit.pattern = PeriodicInk.find(data,dw,dh);
         // Repeated marks are recovered stroke by stroke in one pass. Filling
         // rectangular detections on top would erase the intervening texture.
-        if (edit.pattern != null) return 1;
+        if (edit.pattern != null) return edit.corner==null ? 1 : 2;
         List<WatermarkDetector.Hit> hits = WatermarkDetector.detect(data,dw,dh);
-        int found = 0;
+        int found = edit.corner==null ? 0 : 1;
         float total = 0;
         for (WatermarkDetector.Hit hit : hits) {
             if (!(hit.score >= .72f)) continue;
+            // The account line and logo will be reconstructed together.
+            // Do not run a second fill on the isolated nickname afterwards.
+            if (edit.corner != null && edit.corner.overlaps(hit)) continue;
             RectF rect = new RectF(hit.left/(float)dw, hit.top/(float)dh,
                     hit.right/(float)dw, hit.bottom/(float)dh);
             if (!rect.intersect(0,0,1,1)) continue;

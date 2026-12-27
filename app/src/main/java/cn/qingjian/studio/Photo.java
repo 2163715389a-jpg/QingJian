@@ -316,6 +316,24 @@ final class Photo {
         }
     }
 
+    // Only automatic photo jobs carry this pair. Use the actual export size
+    // (including any memory fallback), and leave the gap between both intact.
+    private static void restoreCorner(Bitmap out, CornerStamp stamp) {
+        int w=out.getWidth(),h=out.getHeight();
+        int[] logo=stamp.project(stamp.badge,w,h),row=stamp.project(stamp.line,w,h);
+        int pad=Math.max(8,2*(logo[3]-logo[1]));
+        int x=Math.max(0,Math.min(logo[0],row[0])-pad),y=Math.max(0,logo[1]-pad);
+        int width=Math.min(w,Math.max(logo[2],row[2])+pad)-x;
+        int height=Math.min(h,row[3]+pad)-y;
+        int[] patch=new int[width*height];
+        out.getPixels(patch,0,width,x,y,width,height);
+        for(int[] rect:new int[][]{logo,row}) {
+            rect[0]-=x;rect[2]-=x;rect[1]-=y;rect[3]-=y;
+        }
+        BadgeRepair.apply(patch,width,height,logo,row);
+        out.setPixels(patch,0,width,x,y,width,height);
+    }
+
     private static void render(Context ctx, Uri uri, Edit e, File file, boolean png, long limit, long frameMs)
             throws IOException {
         RectF crop = new RectF(e.crop);
@@ -336,6 +354,7 @@ final class Photo {
                     (1f - crop.left) * w, (1f - crop.top) * h);
             c.drawBitmap(src, null, full, new Paint(Paint.FILTER_BITMAP_FLAG));
             if(e.pattern!=null&&frameMs<0) restorePattern(src,out,e.pattern);
+            if(e.corner!=null&&frameMs<0) restoreCorner(out,e.corner);
             drawMasks(c, src, full, e, Math.max(0, frameMs), true);
             e.drawMark(c, new RectF(0, 0, outW, outH));
             if (!png) c.drawColor(Color.WHITE, android.graphics.PorterDuff.Mode.DST_OVER);
